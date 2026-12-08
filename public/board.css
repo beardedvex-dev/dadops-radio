@@ -87,8 +87,8 @@ body.in-kit .squad{overflow:auto}
 .team li[data-pick]:hover{background:#262115}
 .team li.picked .cs{color:var(--tan)}
 .pickhint{margin-top:6px;font-size:12px}
-.opgame{display:inline-block;font:600 10px "IBM Plex Mono",monospace;letter-spacing:.12em;text-transform:uppercase;color:var(--black);background:var(--tan);border-radius:3px;padding:1px 6px;margin-bottom:6px}
+.opgame{display:inline-block;align-self:flex-start;width:max-content;font:600 10px "IBM Plex Mono",monospace;letter-spacing:.12em;text-transform:uppercase;color:var(--black);background:var(--tan);border-radius:3px;padding:1px 6px;margin-bottom:6px}
 .opmore{margin:10px 0 0;padding:0;list-style:none;border-top:1px solid var(--line)}
 .opmore li{display:flex;gap:8px;align-items:baseline;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}
 .opmore li .grow{flex:1}
-.ttag .tg{font:600 9px "IBM Plex Mono",monospace;letter-spacing:.1em;color:var(--olive-light);margin-left:4px}
+.thead .tg{font:600 9px "IBM Plex Mono",monospace;letter-spacing:.1em;color:var(--olive-light);margin-left:4px}

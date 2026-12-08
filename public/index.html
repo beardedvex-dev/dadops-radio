@@ -24,17 +24,16 @@
     <img src="/patch.png" alt="DAD Ops patch: Limited Availability" class="big-patch" width="168" height="168">
     <h1 class="title">DAD NET</h1>
     <p class="script">Limited Availability</p>
-    <p class="lead">Talk to the other team leads without leaving your squad's channel. Any game.</p>
+    <p class="lead">A second set of comms next to Discord, for any game. Your squad stays in Discord; the leads meet on the radio.</p>
     <p class="lead" id="signin-why" role="alert" hidden></p>
     <button id="signin" class="primary wide">Sign in with Discord</button>
     <p class="muted">Use the same Discord account you use on dadops.gg.</p>
     <p class="muted">S3 can see who was on which net and when, for 90 days. Nothing anyone says is recorded.</p>
     <div class="box who">
-      <div class="label">WHO GETS WHAT</div>
-      <div class="row"><b>Private +</b><span>The game's nets (like Recon and Support). Listen in on Command, or take your team's FTL seat to talk there. Listen to All-call.</span></div>
-      <div class="row"><b>Sgt +</b><span>Can talk on Command without a seat.</span></div>
-      <div class="row"><b>Recruits</b><span>Listen to All-call. The rest opens when your Battle Buddies vouch you in.</span></div>
-      <div class="row"><b>SL + S3</b><span>Can talk on All-call too.</span></div>
+      <div class="label">HOW IT WORKS</div>
+      <div class="row"><b>Channels</b><span>Three standing channels, plus any channel someone makes. Join one at a time and hold your talk key.</span></div>
+      <div class="row"><b>Your own</b><span>Make a channel for your game's leads. It closes 5 minutes after the last person leaves.</span></div>
+      <div class="row"><b>Who</b><span>Private and up. Recruits get in once their Battle Buddies vouch them in.</span></div>
     </div>
   </section>
 
@@ -64,8 +63,8 @@
         <div class="pill" id="status"><span class="dot"></span><span id="status-text">Connecting</span></div>
         <div class="headbtns">
           <button class="ghost small" id="board-open" title="Tonight's op, the squad board, timers and your notes">Battle Board</button>
-          <button class="ghost small" id="offnet" title="Leave every net but keep the app and the Battle Board open">Go off net</button>
-          <button class="ghost small" id="nets-open" title="Add, change or remove nets (BeardedVeX and S3 - Core)" hidden>Nets</button>
+          <button class="ghost small" id="offnet" title="Get off the radio but keep the app and the Battle Board open">Go off net</button>
+          <button class="ghost small" id="nets-open" title="Rename or change the standing channels, close any channel (BeardedVeX and S3 - Core)" hidden>Channels</button>
         </div>
       </div>
     </div>
@@ -73,9 +72,40 @@
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 8v5M12 16.5v.5"></path></svg>
       <div id="notice-text">This is the <b>browser version</b>. Talk keys only work while this tab is in front. For keys that work in-game, use the desktop app.</div>
     </div>
-    <div id="fireteams" class="fireteams" hidden></div>
-    <div class="label pad nets-head"><span>YOUR NETS</span><span class="klbl" id="kit-discord"></span></div>
-    <div id="nets" class="nets"></div>
+    <div class="label pad nets-head"><span>YOUR CHANNEL</span><span class="klbl" id="kit-discord"></span></div>
+    <div class="nets">
+      <div id="mychan" class="net joined open">
+        <div class="net-top">
+          <span class="net-name" id="mc-name">NOT IN A CHANNEL</span>
+          <span class="count" id="mc-count"></span>
+          <span class="grow"></span>
+          <span class="klbl dk">Talk key</span><button class="key" id="mc-key" title="Change your talk key">B</button>
+        </div>
+        <p class="desc" id="mc-desc">Pick a channel below to join it. Your squad stays in Discord; the radio is the second set of comms.</p>
+        <div class="speaking" id="mc-speaking" hidden></div>
+        <div class="people" id="mc-people"></div>
+        <div class="controls" id="mc-controls">
+          <div class="seg" role="group" aria-label="Which ear the radio plays in">
+            <button data-pan="-1">Left</button><button data-pan="0">Both</button><button data-pan="1">Right</button>
+          </div>
+          <label class="vol">Vol <input type="range" min="0" max="100" aria-label="Radio volume" id="mc-vol"></label>
+          <button class="ghost small" id="mc-leave" hidden>Leave</button>
+        </div>
+        <button class="ptt" id="mc-ptt" hidden></button>
+      </div>
+    </div>
+    <div class="label pad nets-head"><span>CHANNELS</span><span class="klbl">One at a time · push to talk</span></div>
+    <div id="nets" class="chanlist"></div>
+    <form id="mk" class="box mk" autocomplete="off">
+      <div class="label">MAKE A CHANNEL</div>
+      <p class="muted">For your game's leads, a side op, anything. It closes 5 minutes after everyone leaves.</p>
+      <div class="mkrow">
+        <input id="mk-name" maxlength="30" required placeholder="Like Gray Zone Leads" aria-label="Channel name">
+        <select id="mk-game" aria-label="Which game it's for"><option value="">Any game</option></select>
+        <button class="join" type="submit">Make it</button>
+      </div>
+      <p class="muted" id="mk-err" role="alert"></p>
+    </form>
     <div class="nets dl-wrap"><div id="direct" class="net direct joined open" hidden></div></div>
     <details id="micbox" class="box desk mic" hidden>
       <summary class="label">MIC CHECK</summary>
@@ -157,13 +187,13 @@
   <section id="v-off" class="view center" hidden>
     <img src="/patch.png" alt="" class="big-patch" width="120" height="120">
     <h1 class="title">OFF NET</h1>
-    <p class="lead">You're off every net. Nobody hears you and you won't hear the radio. The Battle Board and your notes still work.</p>
+    <p class="lead">You're off the radio. Nobody hears you and you won't hear it. The Battle Board and your notes still work.</p>
     <button id="backon" class="primary wide">Get back on net</button>
   </section>
 
-  <!-- 5. The Nets screen (BeardedVeX and S3 - Core) -->
+  <!-- 5. The Channels screen (BeardedVeX and S3 - Core) -->
   <section id="v-nets" class="view" hidden>
-    <div class="head"><div class="grow"><div class="label">DAD NET</div><div class="tonight">THE NETS</div></div>
+    <div class="head"><div class="grow"><div class="label">DAD NET</div><div class="tonight">THE CHANNELS</div></div>
       <button class="ghost small" id="nets-back">Back to the radio</button></div>
     <div id="nets-screen" class="nets-screen"></div>
   </section>

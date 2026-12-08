@@ -88,10 +88,10 @@ Leave the **Site URL** alone. It stays `https://dadops.gg`.
 
 1. Open your radio address in Chrome or Edge.
 2. **Sign in with Discord** → **Get on net** → allow the microphone.
-3. You should see **On net** at the top, and Command, Recon, Support and
-   All-call underneath.
+3. You should see **On net** at the top, and the channels Alpha, Bravo and
+   Charlie underneath.
 4. Open the same address on your phone or a second browser and sign in as
-   yourself again. Join Command on both, hold the talk button on one, and
+   yourself again. Join Alpha on both, hold the talk button on one, and
    you should hear yourself on the other (use headphones).
 
 ### If something's off
@@ -140,9 +140,8 @@ The token is a password: never post it in Discord or chat.
 
 ## Optional: Dad Net on dadops.gg and in Horton's posts (10 min)
 
-Dad Net can tell the website who's on Command and which teams have an FTL,
-so it shows on the /fireteams lineup card, the muster board and the op on
-dadops.gg. The steps are in **DAD-NET.md in the website repo**. In short:
+Dad Net can tell the website who's in which radio channel, so it shows on
+the /fireteams lineup card on dadops.gg. The steps are in **DAD-NET.md in the website repo**. In short:
 the same long random key goes in two places, `DADNET_KEY` in Vercel
 (dadops.gg) and `DADNET_KEY` as a **Secret** here (Workers & Pages →
 dadops-radio → Settings → Variables and Secrets).
@@ -177,7 +176,7 @@ Click **Deploy**.
 - Open the radio in a browser with `?relay=1` on the end of the address,
   like `https://dadops-radio.beardedvex.workers.dev/?relay=1`. That forces
   the backup route. Get on net.
-- Under your name it should say **Voice: backup route (relay)**. Join Recon
+- Under your name it should say **Voice: backup route (relay)**. Join Alpha
   on your phone too and talk: you should hear it.
 - Without `?relay=1` it normally says **Voice: direct**. Anyone whose
   network blocks voice gets the backup route by themselves.
@@ -188,19 +187,12 @@ short-lived logins that expire after a day.
 
 ## Who gets what
 
-| Who | Hears | Can talk on |
-|---|---|---|
-| Recruit | All-call | nothing (listen only) |
-| Private and up, plus S3, S6, Quartermasters, Armorers, Scouts, Founders (the same people the Private-only pages let in) | All-call, plus Command, Recon, Air Support and Logistics / Vehicles if they join them | Recon, Air Support, Logistics. Command only while holding their fireteam's **FTL seat** |
-| Sergeant and up | same as above | Command too, no seat needed |
-| S3, and whoever is **tonight's Squad Leader** on the ops board | same as above | Command and All-call too. They can also assign, change and clear FTL seats |
+| Who | Can do |
+|---|---|
+| Recruit | Can't get on Dad Net until their Battle Buddies vouch them in |
+| Private and up, plus S3, S6, Quartermasters, Armorers, Scouts, Founders (the same people the Private-only pages let in) | Join any channel (one at a time), talk with push-to-talk, make a channel, use the direct line |
+| BeardedVeX and S3 - Core | Also the **Channels** screen: rename, add, reorder or remove the standing channels, close any channel |
 
-"Tonight's Squad Leader" is whoever is set as lead on an op that started in
-the last 5 hours or starts in the next 2.
-
-FTL seats come from Discord: one seat per team channel. A team channel is any
-voice channel in the same category as The Rally Point (Horton's op-night
-channels like "⚔️ Assault 1", squad channels), except The Rally Point itself
-and the server's AFK channel (Kids Woke Up), plus any channel named
-"Fireteam 2" or "FT2" wherever it is. The bot needs **View Channel** on them
-(it already has it for /fireteams). They need the Discord bot settings above. Seats reset every op night at 6 AM Eastern.
+The Discord bot settings above are optional: they show which Discord voice
+channel each person is in, and which game it belongs to (a game's own voice
+category from the dadops.gg Games list).

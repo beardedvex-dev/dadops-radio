@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Dad Net · DAD Ops</title>
-<meta name="description" content="Dad Net: DAD Ops' own radio, for any game the crew plays. Talk to the other team leads without leaving your squad's Discord channel. FTL seats, extra nets, in-game talk keys, an overlay and the Battle Board in one field kit.">
+<meta name="description" content="Dad Net: DAD Ops' own radio, a second set of comms next to Discord for any game. Your squad stays in Discord; the leads meet on a radio channel. Push-to-talk keys that work in-game, an overlay and the Battle Board.">
 <link rel="icon" type="image/png" href="/img/patch.png">
 <meta property="og:title" content="Dad Net">
-<meta property="og:description" content="Talk to the other team leads without leaving your squad's channel. Any game the crew plays.">
+<meta property="og:description" content="A second set of comms next to Discord, for any game the crew plays.">
 <meta property="og:image" content="https://radio.dadops.gg/img/kit-open.png">
 <meta name="theme-color" content="#0e0e0b">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -81,14 +81,14 @@
       <div class="lbl">DAD Ops · comms</div>
       <h1>DAD NET</h1>
       <p class="script">Limited Availability</p>
-      <p class="lead">DAD Ops' own radio, for whatever the crew is playing tonight. Talk to the other team leads without leaving your squad's Discord channel. Take your team's FTL seat, hold a key, reach every lead on Command, and keep playing.</p>
+      <p class="lead">DAD Ops' own radio: a second set of comms next to Discord, for whatever the crew is playing tonight. Your squad stays in Discord. You jump on a radio channel with the other leads, hold a key, and keep playing.</p>
       <div class="ctas">
         <a class="btn primary" id="dl" href="https://github.com/beardedvex-dev/DadOps-Radio/releases/latest">Download for Windows <small id="dl-ver"></small></a>
         <a class="btn ghost" href="https://dadops-radio.beardedvex.workers.dev">Open in your browser</a>
       </div>
       <p class="fine">Free. Windows 10/11. Sign in with the same Discord you use on dadops.gg. The browser version works on Mac and phones too (keys only while its tab is in front).</p>
     </div>
-    <img class="shot" src="/img/kit-open.png" alt="The Dad Net field kit: the radio on the left with the fireteams and Command, and the Battle Board folded out on the right with tonight's op, the squad board, timers and notes" width="1600" height="860">
+    <img class="shot" src="/img/kit-open.png" alt="The Dad Net field kit: the radio on the left, and the Battle Board folded out on the right with tonight's op, who's on the radio, timers and notes" width="1600" height="860">
   </div>
 
   <section id="how">
@@ -97,29 +97,26 @@
       <h2>Discord for your squad. The radio for everyone else.</h2>
       <div class="grid3">
         <div class="card"><h3>Stay in your channel</h3><p>Your team keeps talking in its Discord channel with your normal Discord push-to-talk. Nothing about that changes.</p></div>
-        <div class="card"><h3>Take the FTL seat</h3><p>Each team channel in Discord gets one FTL seat, for every game. Click <b>Take FTL</b>, hold your Command key (say <kbd>Mouse 5</kbd>) and every lead hears you, in one ear. Your squad doesn't hear the chatter.</p></div>
-        <div class="card"><h3>See who's talking</h3><p>A small overlay in the corner shows who's on which net, with their seat: <em>Pickles · FT1 FTL</em>. Put it in any corner, any size. Press <kbd>F9</kbd> for the whole field kit.</p></div>
+        <div class="card"><h3>Join a radio channel</h3><p>Pick a channel on the radio, like <b>Alpha</b>, and hold your talk key (say <kbd>Mouse 5</kbd>). Everyone in that channel hears you; your squad in Discord doesn't hear the chatter. One channel at a time.</p></div>
+        <div class="card"><h3>See who's talking</h3><p>A small overlay in the corner shows who's talking on your channel. Put it in any corner, any size. Press <kbd>F9</kbd> for the whole field kit.</p></div>
       </div>
     </div>
   </section>
 
   <section id="nets">
     <div class="wrap">
-      <div class="lbl">The nets</div>
-      <h2>The nets, one key each</h2>
+      <div class="lbl">The channels</div>
+      <h2>Three standing channels, plus your own</h2>
       <div class="tablebox">
         <table>
-          <thead><tr><th scope="col">Net</th><th scope="col">For</th><th scope="col">Who</th><th scope="col">Ear</th></tr></thead>
+          <thead><tr><th scope="col">Channel</th><th scope="col">What it is</th><th scope="col">Who</th></tr></thead>
           <tbody>
-            <tr><td><span class="bar"></span><b>Command</b></td><td>Team leads talking to each other</td><td>Talk: FTL seat holders, Sergeants and up, tonight's Squad Leader, S3. Privates can listen in</td><td>Left</td></tr>
-            <tr><td><span class="bar"></span><b>Recon</b></td><td>Scouts, snipers and spotters calling out what they see</td><td>Private and up</td><td>Right</td></tr>
-            <tr><td><span class="bar"></span><b>Support</b></td><td>Drivers, pilots, medics and supply runs: whatever the game has</td><td>Private and up</td><td>Right</td></tr>
-            <tr><td><span class="bar red"></span><b>All-call</b></td><td>"Regroup at the vehicle." Plays a chirp first</td><td>Everyone listens; tonight's Squad Leader and S3 talk</td><td>Both</td></tr>
+            <tr><td><span class="bar"></span><b>Alpha, Bravo, Charlie</b></td><td>Always there. Grab one for your game's leads tonight, or just to talk</td><td>Private and up</td></tr>
+            <tr><td><span class="bar"></span><b>Make your own</b></td><td>Name it ("Gray Zone Leads"), pick the game if you like. It closes 5 minutes after the last person leaves</td><td>Anyone Private and up can make one</td></tr>
           </tbody>
         </table>
       </div>
-      <p class="fine">Those are the starting nets. S3 can swap in a ready-made set for tonight's game (WARDOGS, Gray Zone, Studio playtest) or make their own, and every game's team channels get FTL seats.</p>
-      <p class="fine">Want to hear a net without talking on it? Pick <b>Monitor only</b>: you hear it, your key for it does nothing, and others see you as <em>listening</em>. Recruits can listen to All-call; the rest opens once your Battle Buddies vouch you in to Private. Ears and volume are yours to change. BeardedVeX and S3 - Core can add a net (even one just for tonight) or change who talks on one, and it shows up for everyone straight away.</p>
+      <p class="fine">Different games can be on the radio at the same time: each channel shows which game its people are on. There are no seats or ranks to sort out: the crew decides who leads. Recruits get on once their Battle Buddies vouch them in to Private. BeardedVeX and S3 - Core can rename the standing channels.</p>
     </div>
   </section>
 
@@ -131,12 +128,12 @@
         <div style="display:flex;flex-direction:column;gap:16px">
           <div class="step"><span class="num">1</span><div><h3>Install</h3><p style="margin:0;color:var(--soft)">Download, run it. Windows may say <em>"Windows protected your PC"</em> because the app is new: click <b>More info</b> → <b>Run anyway</b>.</p></div></div>
           <div class="step"><span class="num">2</span><div><h3>Sign in</h3><p style="margin:0;color:var(--soft)">Sign in with Discord (the same account as dadops.gg). It gets on net by itself; allow the microphone if Windows asks.</p></div></div>
-          <div class="step"><span class="num">3</span><div><h3>Take a seat, set your keys</h3><p style="margin:0;color:var(--soft)">Leading a team? Click <b>Take FTL</b> by your Discord channel. Then click Command's key box and press the button you want. Use a mouse button or a key you never type with: talk keys work everywhere, even while you type.</p></div></div>
+          <div class="step"><span class="num">3</span><div><h3>Join a channel, set your key</h3><p style="margin:0;color:var(--soft)">Click <b>Join</b> on a channel, then click the <b>Talk key</b> box and press the button you want. Use a mouse button or a key you never type with: talk keys work everywhere, even while you type.</p></div></div>
           <div class="step"><span class="num">4</span><div><h3>Game in Borderless</h3><p style="margin:0;color:var(--soft)">Set your game to <b>Borderless</b> or <b>Windowed</b> so the overlay and the field kit can show on top. Nothing can draw over exclusive Fullscreen.</p></div></div>
         </div>
       </div>
       <div>
-        <img class="shot" src="/img/kit-folded.png" alt="Dad Net folded: tonight's op, the fireteams with their FTLs, and Command with Bob, FT2's FTL, talking" width="480" height="860" style="max-width:420px;margin:0 auto">
+        <img class="shot" src="/img/kit-folded.png" alt="Dad Net folded: tonight's op and the radio" width="480" height="860" style="max-width:420px;margin:0 auto">
       </div>
     </div>
   </section>
@@ -146,7 +143,7 @@
       <div class="lbl">The field kit</div>
       <h2>Radio and Battle Board, one device</h2>
       <div class="grid3">
-        <div class="card"><h3>F9 anywhere</h3><p>Pops the kit up over the game with the <b>Battle Board</b> folded out: tonight's op and countdown, the squad board with every team and FTL, your comms, a stopwatch, a countdown timer and a notepad. Press it again to tuck it away.</p></div>
+        <div class="card"><h3>F9 anywhere</h3><p>Pops the kit up over the game with the <b>Battle Board</b> folded out: tonight's op and countdown, who's in which radio channel, your comms, a stopwatch, a countdown timer and a notepad. Press it again to tuck it away.</p></div>
         <div class="card"><h3>Fold it</h3><p>Just want the radio? <b>◂ FOLD</b> on the hinge. Want the board back? The <b>BATTLE BOARD ▸</b> tab on the edge. Need a break? <b>Go off net</b> and the kit stays open.</p></div>
         <div class="card"><h3>Direct line</h3><p>Click a name and hold your Direct key to talk to just that person. Press it with nobody picked and it answers whoever called you last.</p></div>
         <div class="card"><h3>Discord steps back</h3><p>When the radio talks, Discord drops to the level you pick (or mutes), then comes back on its own.</p></div>
@@ -160,15 +157,15 @@
       <div class="lbl">Questions</div>
       <h2>Good to know</h2>
       <details><summary>Does it touch the game? Anti-cheat?</summary><p>No. The overlay is its own see-through window on top, like Discord's, and the talk keys use the same standard Windows key listener Discord and OBS use. Nothing reads or changes the game.</p></details>
-      <details><summary>My talk key types into chat / keys me up while typing</summary><p>Talk keys work everywhere, so pick something you never type with: <kbd>Mouse 5</kbd>, <kbd>Mouse 4</kbd>, a numpad key or <kbd>F13</kbd>. New installs start on Mouse 5 (Command) and Mouse 4 (All-call).</p></details>
+      <details><summary>My talk key types into chat / keys me up while typing</summary><p>Talk keys work everywhere, so pick something you never type with: <kbd>Mouse 5</kbd>, <kbd>Mouse 4</kbd>, a numpad key or <kbd>F13</kbd>. New installs start on Mouse 5.</p></details>
       <details><summary>Talk keys don't work in the game</summary><ul><li>If the game (or its launcher) runs as administrator, Windows won't pass its keys to a normal app. Try running the radio as administrator once to check.</li><li>The <b>Desktop app</b> drawer at the bottom of the radio says whether in-game keys are working.</li></ul></details>
       <details><summary>The overlay or the kit doesn't show over the game</summary><p>Switch the game to Borderless or Windowed. Also check <b>Show the overlay in-game</b> is ticked in the Desktop app drawer.</p></details>
       <details><summary>"Windows protected your PC" or an antivirus warning</summary><p>The app isn't code-signed yet, and new apps that listen for keys sometimes get flagged. Click <b>More info</b> → <b>Run anyway</b>. The code is public on GitHub.</p></details>
       <details><summary>It says On net, but nobody can hear me (or I hear nobody)</summary><p>Some networks (work, hotels, some phone data) block the normal way voice travels. Dad Net switches to a backup route through Cloudflare's relay by itself. The line under your name says <b>Voice: direct</b> or <b>Voice: backup route</b>. If it still doesn't work, tell an S3 what network you're on.</p></details>
       <details><summary>Mac, Linux or phone?</summary><p>The desktop app is Windows only. The <a href="https://dadops-radio.beardedvex.workers.dev">browser version</a> works anywhere, with keys while its tab is in front and hold-to-talk buttons.</p></details>
-      <details><summary>Who can use it?</summary><p>DAD Ops members signed in on dadops.gg. Recruits can listen to All-call; everything else opens at Private. Talking on Command takes your team's FTL seat or Sergeant and up.</p></details>
-      <details><summary>How do FTL seats work?</summary><ul><li>Every team channel in Discord gets one FTL seat: the ones Horton opens when the teams go out (like ⚔️ Assault 1), any squad channel next to The Rally Point, every channel in a game's own voice category from the dadops.gg Games list (like Gray Zone's), and anything named Fireteam 1 or FT1. Anyone Private+ sitting in that channel can take it.</li><li>Tonight's Squad Leader and S3 can assign, change or clear seats.</li><li>Leave your fireteam's channel and the seat frees itself after about a minute. Seats reset every op night.</li></ul></details>
-      <details><summary>Is anything recorded?</summary><p>Nothing anyone says. Dad Net keeps a log of who was on which net and when (Talk or Listen, and FTL seats), plus that a direct call happened between two people. S3 can look it up for 90 days, then it's deleted. It also adds up your <b>Dad Net hours</b> (time on Dad Net while you're in Dad Ops voice), shown on your dadops.gg profile.</p></details>
+      <details><summary>Who can use it?</summary><p>DAD Ops members, Private and up, signed in on dadops.gg. Recruits get on once their Battle Buddies vouch them in.</p></details>
+      <details><summary>Where did the FTL seats, Command and All-call go?</summary><p>Gone, to keep it simple. The radio is now plain channels anyone can join, and the crew sorts out who leads. Squads stay in Discord either way.</p></details>
+      <details><summary>Is anything recorded?</summary><p>Nothing anyone says. Dad Net keeps a log of who was in which radio channel and when, plus that a direct call happened between two people. S3 can look it up for 90 days, then it's deleted. It also adds up your <b>Dad Net hours</b> (time on Dad Net while you're in Dad Ops voice), shown on your dadops.gg profile.</p></details>
       <details><summary>Why do voices sound like a radio?</summary><p>That's the <b>Radio sound</b> box on the radio: Off, Light, Field radio or Beat-up handset, plus static and the squelch sounds (the open click, the roger beep, the squelch tail). It only changes what you hear, never your own mic.</p></details>
       <details><summary>Where did the Field PDA go?</summary><p>It's still on <a href="https://dadops.gg/pda">dadops.gg</a>. The app now folds out the Battle Board, built for the op itself, with a link to the full PDA at the bottom.</p></details>
     </div>

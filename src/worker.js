@@ -1,16 +1,21 @@
 // =====================================================================
 //  Dad Net (DAD Ops radio) - net control (Cloudflare Worker + one Durable Object)
 //
+//  Dad Net is a second set of comms next to Discord, for any game. Squads
+//  keep talking in Discord as normal; the radio has its own channels that
+//  members join and talk on with push-to-talk (usually each squad's lead,
+//  so the leads can reach each other). One channel at a time.
+//
 //  What runs where:
-//    * This Worker sends out the test page (the files in /public) and
+//    * This Worker sends out the radio page (the files in /public) and
 //      hands every /api/net connection to the "crew" Durable Object.
 //    * The Durable Object ("Radio", below) is the switchboard: it checks
-//      who you are with the dadops.gg sign-in, keeps track of who's on
-//      which net and who's talking, and is the only thing that talks to
-//      Cloudflare Realtime (the voice relay), because that needs the
+//      who you are with the dadops.gg sign-in, keeps track of the channels,
+//      who's in which and who's talking, and is the only thing that talks
+//      to Cloudflare Realtime (the voice relay), because that needs the
 //      App Secret, which must never reach a browser.
 //
-//  Settings (wrangler.jsonc "vars", plus one secret):
+//  Settings (wrangler.jsonc "vars", plus secrets):
 //    SUPABASE_URL, SUPABASE_KEY  the same public values as dadops.gg
 //    REALTIME_APP_ID             (secret) from Cloudflare > Realtime > SFU
 //    REALTIME_APP_SECRET         (secret) from the same place
@@ -22,74 +27,48 @@
 //    TURN_KEY_API_TOKEN          Realtime > TURN Server: the backup route for
 //                                networks that block voice (see SETUP.md)
 //    DADNET_KEY                  (secret, optional) shared with dadops.gg (Vercel), so
-//                                Dad Net can tell the website who's on Command and
-//                                which teams have an FTL (Horton's posts, the op card),
-//                                plus who's on which net, for the S3's net log and
-//                                Dad Net hours (140 on the website)
+//                                Dad Net can tell the website who's on which radio
+//                                channel (Horton's lineup card), for the S3's net log
+//                                and Dad Net hours (140 on the website)
 //    DADNET_REPORT_URL           optional, defaults to https://dadops.gg/api/discord-sync
+//    TEMP_CLOSE_MS               optional, how long an empty channel someone made
+//                                stays open (default 5 minutes)
 //    SFU_BASE, DISCORD_API, TURN_BASE  optional, only changed for local tests
 // =====================================================================
 
-// The nets Dad Net starts with. Since v0.6 they're changed on the Nets
-// screen (BeardedVeX and S3 - Core) and kept by the switchboard; these are
-// only the starting set.
-//   listen: "member" = everyone signed in (Recruits too), "private" = Private and up
-//   talk:   "private" = Private and up,
-//           "lead"    = Sergeant and up, S3, tonight's Squad Leader, and whoever
-//                       holds a team's FTL seat,
-//           "allcall" = S3 + tonight's Squad Leader, "s3" = S3 only
-//   joinable: false = always on (everyone who can listen is on it)
-//   ear: -1 left, 0 both, 1 right (where it plays until someone changes it)
-export const NETS = {
-  command: { name: "Command", short: "CMD", listen: "private", talk: "lead", joinable: true, ear: -1,
-             desc: "Team leads (FTLs), the Squad Leader and Sergeants and up." },
-  recon:   { name: "Recon", short: "RCN", listen: "private", talk: "private", joinable: true, ear: 1,
-             desc: "Scouts, snipers and spotters calling out what they see." },
-  support: { name: "Support", short: "SUP", listen: "private", talk: "private", joinable: true, ear: 1,
-             desc: "Drivers, pilots, medics and supply runs: whatever the game has." },
-  allcall: { name: "All-call", short: "ALL", listen: "member", talk: "allcall", joinable: false, ear: 0,
-             desc: "Tonight's Squad Leader and S3 can talk to everyone. Plays a chirp first." },
+// The standing channels: always there, for anyone (Private and up). S3 - Core
+// and BeardedVeX can rename them on the Channels screen; this is the set
+// "Put back the standard channels" restores. Anyone can also make a channel
+// of their own, which closes 5 minutes after the last person leaves.
+export const CHANNELS = {
+  alpha:   { name: "Alpha", short: "A", desc: "Open channel. Grab it for your game's leads, or just to talk." },
+  bravo:   { name: "Bravo", short: "B", desc: "Open channel. Grab it for your game's leads, or just to talk." },
+  charlie: { name: "Charlie", short: "C", desc: "Open channel. Grab it for your game's leads, or just to talk." },
 };
-// Ready-made sets for the Nets screen's "Load a set of nets". Loading one
-// replaces the nets (Command and All-call are in every set). "any" is the
-// starting set above.
-const COMMAND = NETS.command, ALLCALL = NETS.allcall;
-export const PRESETS = {
-  any: { name: "Any game", nets: NETS },
-  wardogs: { name: "WARDOGS", nets: {
-    command: COMMAND,
-    recon:   { name: "Recon", short: "RCN", listen: "private", talk: "private", joinable: true, ear: 1, desc: "Scouts and snipers calling out what they see." },
-    air:     { name: "Air Support", short: "AIR", listen: "private", talk: "private", joinable: true, ear: 1, desc: "Heli pilots and air support calls." },
-    logi:    { name: "Logistics / Vehicles", short: "LOG", listen: "private", talk: "private", joinable: true, ear: 1, desc: "Drivers, supply runs and vehicle moves." },
-    allcall: ALLCALL } },
-  grayzone: { name: "Gray Zone", nets: {
-    command: COMMAND,
-    recon:   { name: "Recon", short: "RCN", listen: "private", talk: "private", joinable: true, ear: 1, desc: "Scouts and snipers calling out contacts." },
-    lz:      { name: "LZ / Medevac", short: "LZ", listen: "private", talk: "private", joinable: true, ear: 1, desc: "Heli rides, landing zones and getting the wounded out." },
-    extract: { name: "Extract", short: "EXF", listen: "private", talk: "private", joinable: true, ear: 1, desc: "Who's heading out, where and when." },
-    allcall: ALLCALL } },
-  playtest: { name: "Studio playtest", nets: {
-    command: { ...COMMAND, desc: "The team running the playtest, and team leads." },
-    testers: { name: "Testers", short: "TST", listen: "member", talk: "private", joinable: true, ear: 1, desc: "Everyone playing the build. Say what you're seeing." },
-    bugs:    { name: "Bug Calls", short: "BUG", listen: "member", talk: "private", joinable: true, ear: 1, desc: "Hit a bug? Call it here: what, where, and what you did." },
-    allcall: ALLCALL } },
-};
-const LISTEN = ["member", "private"], TALK = ["private", "lead", "allcall", "s3"];
-const RESERVED = new Set(["direct", "cycle", "nets", "constructor", "prototype", "__proto__"]);
-const MAX_NETS = 12;
-// A net from the Nets screen, checked and tidied. Answers { net } or { error }.
-export function cleanNet(n) {
-  if (!n || typeof n !== "object") return { error: "That isn't a net." };
-  const name = String(n.name ?? "").replace(/\s+/g, " ").trim();
+const RESERVED = new Set(["direct", "cycle", "talk", "constructor", "prototype", "__proto__"]);
+const MAX_STANDING = 6, MAX_TEMP = 10;
+const GAME_KEY = /^[a-z][a-z0-9-]{1,19}$/;
+// A channel from the Channels screen or "Make a channel", checked and tidied.
+// Answers { ch } or { error }.
+export function cleanChannel(c) {
+  if (!c || typeof c !== "object") return { error: "That isn't a channel." };
+  const name = String(c.name ?? "").replace(/\s+/g, " ").trim();
   if (name.length < 2 || name.length > 30) return { error: "Give it a name of 2 to 30 characters." };
-  const short = String(n.short ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-  if (short.length < 2 || short.length > 5) return { error: "The short tag is 2 to 5 letters or numbers (like CMD)." };
-  const desc = String(n.desc ?? "").replace(/\s+/g, " ").trim().slice(0, 140);
-  if (!LISTEN.includes(n.listen)) return { error: "Pick who can listen." };
-  if (!TALK.includes(n.talk)) return { error: "Pick who can talk." };
-  const ear = [-1, 0, 1].includes(Number(n.ear)) ? Number(n.ear) : 1;
-  return { net: { name, short, desc, listen: n.listen, talk: n.talk, joinable: n.joinable !== false, ear } };
+  let short = String(c.short ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (!short) short = shortFor(name);
+  if (short.length < 1 || short.length > 5) return { error: "The short tag is 1 to 5 letters or numbers (like A or GZ1)." };
+  const desc = String(c.desc ?? "").replace(/\s+/g, " ").trim().slice(0, 140);
+  const game = GAME_KEY.test(String(c.game || "")) ? String(c.game) : null;
+  return { ch: { name, short, desc, game } };
 }
+// "Gray Zone Leads" -> "GZL", "Alpha" -> "ALPHA", "Squad 2" -> "S2".
+export function shortFor(name) {
+  const words = String(name).toUpperCase().replace(/[^A-Z0-9 ]/g, " ").split(/\s+/).filter(Boolean);
+  if (!words.length) return "CH";
+  if (words.length === 1) return words[0].slice(0, 5);
+  return words.map((w) => (/^\d+$/.test(w) ? w : w[0])).join("").slice(0, 5);
+}
+const keyFor = (name) => String(name).toLowerCase().replace(/[^a-z0-9]+/g, "").slice(0, 16) || "ch";
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
@@ -129,7 +108,7 @@ export async function whoIs(env, token, now = Date.now()) {
   const m = await mres.json();
   let level;
   if (m && m.ok === true) level = "private";
-  else if (m && m.why === "recruit") level = "recruit";
+  else if (m && m.why === "recruit") return { error: "Dad Net opens at Private. Your Battle Buddies can vouch you in on dadops.gg." };
   else if (m && m.why === "not_joined") return { error: "Finish joining DAD Ops on dadops.gg first." };
   else if (m && m.why === "locked") return { error: "This account can't use the radio." };
   else if (m && m.why === "away") return { error: "Rejoin the DAD Ops Discord to use the radio." };
@@ -193,25 +172,6 @@ export function voiceTag(name) {
 const RANK_ORDER = ["recruit", "pvt", "pfc", "cpl", "sgt", "sfc", "2lt", "1lt", "cpt", "maj", "ltc", "col"];
 export const rankAtLeast = (rank, min) => RANK_ORDER.indexOf(rank) >= RANK_ORDER.indexOf(min) && RANK_ORDER.indexOf(rank) >= 0;
 
-// The night an op belongs to (Eastern time, rolling over at 6 AM), for resetting FTL seats.
-export function opDay(now = Date.now()) {
-  return new Date(now - 6 * 3600e3).toLocaleDateString("en-CA", { timeZone: "America/New_York" });
-}
-
-export function rights(me, nets = NETS) {
-  const can = { listen: [], talk: [] };
-  const isPrivate = me.level === "private";
-  for (const [key, net] of Object.entries(nets)) {
-    const listen = net.listen === "member" || (net.listen === "private" && isPrivate);
-    const talk = net.talk === "private" ? isPrivate : net.talk === "allcall" ? (me.staff || me.squadLeader)
-      : net.talk === "s3" ? !!me.staff
-      : net.talk === "lead" ? (isPrivate && (rankAtLeast(me.rank, "sgt") || me.staff || me.squadLeader)) : false;
-    if (listen) can.listen.push(key);
-    if (talk) can.talk.push(key);
-  }
-  return can;
-}
-
 // ---------------------------------------------------------------------
 //  The switchboard
 // ---------------------------------------------------------------------
@@ -219,90 +179,126 @@ export class Radio {
   constructor(ctx, env) {
     this.ctx = ctx;
     this.env = env;
-    // FTL seats: { day, list: { [fireteam channel id]: { userId, callsign, at, by, awaySince } } }
-    this.seatState = { day: "", list: {} };
-    // The nets: { list: { key: net }, order: [keys], oneOff: { key: op day } }
-    this.netState = null;
+    // The channels: { list: { key: channel }, order: [keys], temp: { key: { by, at, emptySince } } }
+    this.chanState = null;
     ctx.blockConcurrencyWhile(async () => {
-      this.seatState = (await ctx.storage.get("seats")) || this.seatState;
-      this.netState = (await ctx.storage.get("nets")) || null;
+      this.chanState = (await ctx.storage.get("channels")) || null;
     });
   }
 
-  // ---------- the nets (the Nets screen) ----------
-  // The nets right now, in order. A one-off net goes away when its op night ends (6 AM Eastern).
-  nets() {
-    if (!this.netState) this.netState = { list: structuredClone(NETS), order: Object.keys(NETS), oneOff: {} };
-    const st = this.netState, day = opDay();
-    let gone = false;
-    for (const [k, d] of Object.entries(st.oneOff || {})) if (d !== day) { delete st.list[k]; delete st.oneOff[k]; gone = true; }
-    if (gone) { st.order = st.order.filter((k) => st.list[k]); this.saveNets(); }
+  // ---------- the channels ----------
+  // The channels right now, standing ones first, then the ones people made.
+  // A made channel closes once it's been empty for 5 minutes.
+  channels(now = Date.now()) {
+    if (!this.chanState) this.chanState = { list: structuredClone(CHANNELS), order: Object.keys(CHANNELS), temp: {} };
+    const st = this.chanState, wait = +this.env.TEMP_CLOSE_MS || 5 * 60e3;
+    const inUse = new Set(this.members().map(({ a }) => a.channel).filter(Boolean));
+    let changed = false;
+    for (const [k, t] of Object.entries(st.temp)) {
+      if (inUse.has(k)) { if (t.emptySince) { t.emptySince = null; changed = true; } continue; }
+      if (!t.emptySince) { t.emptySince = now; changed = true; continue; }
+      if (now - t.emptySince >= wait) { delete st.list[k]; delete st.temp[k]; st.order = st.order.filter((x) => x !== k); changed = true; this.closed = true; }
+    }
+    if (changed) this.saveChannels();
     const out = {};
-    for (const k of st.order) if (st.list[k]) out[k] = { ...st.list[k], oneOff: !!(st.oneOff || {})[k] };
+    for (const k of st.order) if (st.list[k]) {
+      const t = st.temp[k];
+      out[k] = { ...st.list[k], temp: !!t, by: t ? t.by : null, closesAt: t && t.emptySince ? t.emptySince + wait : null };
+    }
     return out;
   }
-  saveNets() { this.ctx.waitUntil(this.ctx.storage.put("nets", this.netState)); }
-  netKeys() { return Object.keys(this.nets()); }
-  // After the nets change: everyone's rights and nets catch up, and they get the new list.
-  applyNets() {
-    const nets = this.nets();
+  // Make sure the alarm runs while a made channel is waiting to close.
+  async keepTicking() {
+    const waiting = Object.values(this.chanState.temp).some((t) => t.emptySince);
+    if (waiting && !(await this.ctx.storage.getAlarm())) await this.ctx.storage.setAlarm(Date.now() + 15000);
+  }
+  saveChannels() { this.ctx.waitUntil(this.ctx.storage.put("channels", this.chanState)); }
+  // Everyone gets the new list. Anyone in a channel that's gone drops out of it.
+  pushChannels() {
+    const list = this.channels();
     for (const { ws, a } of this.members()) {
-      a.can = rights(a.me, nets);
-      const on = new Set((a.nets || []).filter((n) => nets[n] && a.can.listen.includes(n)));
-      for (const n of a.can.listen) if (!nets[n].joinable) on.add(n); // always-on nets
-      const mon = new Set((a.monitor || []).filter((n) => on.has(n)));
-      for (const n of on) if (!this.canTalk(a, n)) mon.add(n);
-      a.nets = Object.keys(nets).filter((n) => on.has(n));
-      a.monitor = a.nets.filter((n) => mon.has(n));
-      if (a.talking && (!a.nets.includes(a.talking) || a.monitor.includes(a.talking))) { a.talking = null; this.broadcast({ t: "talking", conn: a.conn, net: null }); }
-      ws.serializeAttachment(a);
-      this.send(ws, { t: "nets", nets, can: a.can, mine: { nets: a.nets, monitor: a.monitor } });
+      if (a.channel && !list[a.channel]) {
+        a.channel = null;
+        if (a.talking) { a.talking = null; this.broadcast({ t: "talking", conn: a.conn, net: null }); }
+        ws.serializeAttachment(a);
+      }
     }
+    this.broadcast({ t: "channels", channels: list, games: this.gameList() });
     this.pushRoster();
   }
-  netsCmd(a, msg) {
-    if (!a.me.netsBoss) return { error: "Only BeardedVeX and S3 - Core can change the nets." };
-    this.nets(); // makes sure netState is there (and one-offs are tidied)
-    const st = this.netState;
-    if (msg.t === "nets:save") {
-      const c = cleanNet(msg.net);
+  gameList() { return (this.games || []).map((g) => ({ key: g.key, label: g.label })); }
+  newKey(name) {
+    const base = keyFor(name), st = this.chanState;
+    let key = base, i = 2;
+    while (st.list[key] || RESERVED.has(key)) key = `${base}${i++}`;
+    return key;
+  }
+  // Anyone (Private and up) can make a channel; it closes 5 minutes after it empties.
+  makeChannel(a, msg) {
+    this.channels();
+    const st = this.chanState;
+    const c = cleanChannel({ name: msg.name, desc: msg.desc, game: msg.game });
+    if (c.error) return c;
+    if (Object.keys(st.temp).length >= MAX_TEMP) return { error: `There are already ${MAX_TEMP} channels people made. Use one of those, or wait for one to close.` };
+    if (Object.values(st.list).some((x) => x.name.toLowerCase() === c.ch.name.toLowerCase())) return { error: `There's already a channel called ${c.ch.name}.` };
+    const key = this.newKey(c.ch.name);
+    st.list[key] = c.ch; st.order.push(key);
+    st.temp[key] = { by: a.me.callsign, at: Date.now(), emptySince: null };
+    this.saveChannels();
+    return { ok: true, key };
+  }
+  // The Channels screen (BeardedVeX and S3 - Core): the standing channels,
+  // and closing any channel straight away.
+  channelsCmd(a, msg) {
+    if (!a.me.netsBoss) return { error: "Only BeardedVeX and S3 - Core can change the standing channels." };
+    this.channels();
+    const st = this.chanState;
+    const standing = () => st.order.filter((k) => !st.temp[k]);
+    if (msg.t === "chan:save") {
+      const c = cleanChannel(msg.ch);
       if (c.error) return c;
-      let key = String((msg.net && msg.net.key) || "");
-      if (key && !st.list[key]) return { error: "That net's gone. Reload and try again." };
-      if (Object.entries(st.list).some(([k, n]) => k !== key && n.short === c.net.short)) return { error: `Another net already uses ${c.net.short}.` };
+      let key = String((msg.ch && msg.ch.key) || "");
+      if (key && !st.list[key]) return { error: "That channel's gone. Reload and try again." };
+      if (Object.entries(st.list).some(([k, x]) => k !== key && x.name.toLowerCase() === c.ch.name.toLowerCase())) return { error: `There's already a channel called ${c.ch.name}.` };
       if (!key) {
-        if (st.order.length >= MAX_NETS) return { error: `Dad Net takes up to ${MAX_NETS} nets.` };
-        const base = c.net.name.toLowerCase().replace(/[^a-z0-9]+/g, "").slice(0, 16) || "net";
-        key = base; let i = 2;
-        while (st.list[key] || RESERVED.has(key)) key = `${base}${i++}`;
-        st.order.push(key);
-        if (msg.oneOff) st.oneOff[key] = opDay();
+        if (standing().length >= MAX_STANDING) return { error: `Dad Net keeps up to ${MAX_STANDING} standing channels.` };
+        key = this.newKey(c.ch.name);
+        st.order.splice(standing().length, 0, key); // after the other standing channels
       }
-      st.list[key] = c.net;
-      this.saveNets(); this.applyNets();
+      st.list[key] = c.ch;
+      this.saveChannels();
       return { ok: true, key };
     }
-    if (msg.t === "nets:delete") {
+    if (msg.t === "chan:close") {
       const key = String(msg.key || "");
-      if (!st.list[key]) return { error: "That net's already gone." };
-      if (key === "command") return { error: "Command stays (FTL seats talk there). You can still rename it or change who talks." };
-      delete st.list[key]; delete st.oneOff[key];
+      if (!st.list[key]) return { error: "That channel's already gone." };
+      if (!st.temp[key] && standing().length <= 1) return { error: "Keep at least one standing channel." };
+      delete st.list[key]; delete st.temp[key];
       st.order = st.order.filter((k) => k !== key);
-      this.saveNets(); this.applyNets();
+      this.saveChannels();
       return { ok: true };
     }
-    if (msg.t === "nets:move") {
-      const key = String(msg.key || ""), i = st.order.indexOf(key), j = i + (Number(msg.dir) < 0 ? -1 : 1);
-      if (i < 0 || j < 0 || j >= st.order.length) return { ok: true };
-      [st.order[i], st.order[j]] = [st.order[j], st.order[i]];
-      this.saveNets(); this.applyNets();
+    if (msg.t === "chan:move") {
+      const list = standing(), i = list.indexOf(String(msg.key || "")), j = i + (Number(msg.dir) < 0 ? -1 : 1);
+      if (i < 0 || j < 0 || j >= list.length) return { ok: true };
+      [list[i], list[j]] = [list[j], list[i]];
+      st.order = [...list, ...st.order.filter((k) => st.temp[k])];
+      this.saveChannels();
       return { ok: true };
     }
-    if (msg.t === "nets:reset" || msg.t === "nets:preset") {
-      const set = msg.t === "nets:reset" ? PRESETS.any : PRESETS[String(msg.preset || "")];
-      if (!set || !Object.hasOwn(PRESETS, String(msg.preset || "any"))) return { error: "That set of nets isn't there." };
-      this.netState = { list: structuredClone(set.nets), order: Object.keys(set.nets), oneOff: {} };
-      this.saveNets(); this.applyNets();
+    if (msg.t === "chan:reset") {
+      const temp = st.order.filter((k) => st.temp[k]);
+      for (const k of standing()) delete st.list[k];
+      for (const [k, c] of Object.entries(CHANNELS)) {
+        if (st.list[k]) { // a made channel took this name: it keeps going under a new key
+          const nk = this.newKey(st.list[k].name + "x"); st.list[nk] = st.list[k]; st.temp[nk] = st.temp[k]; delete st.temp[k];
+          temp[temp.indexOf(k)] = nk;
+          for (const { ws, a: b } of this.members()) if (b.channel === k) { b.channel = nk; ws.serializeAttachment(b); }
+        }
+        st.list[k] = structuredClone(c);
+      }
+      st.order = [...Object.keys(CHANNELS), ...temp];
+      this.saveChannels();
       return { ok: true };
     }
     return { error: "Unknown change." };
@@ -324,10 +320,16 @@ export class Radio {
       const a = ws.deserializeAttachment() || {};
       if (a.state === "hello" && Date.now() - (a.at || 0) > 15000) { try { ws.close(4001, "Sign in took too long"); } catch {} }
     }
+    // Close made channels that have been empty long enough.
+    this.closed = false;
+    this.channels();
+    if (this.closed) this.pushChannels();
     await this.voiceTick();
     await this.flushReport().catch(() => {});
-    // Keep ticking while anyone is connected (sign-in timeouts + Discord channels).
-    if (this.ctx.getWebSockets().length) await this.ctx.storage.setAlarm(Date.now() + 15000);
+    // Keep ticking while anyone is connected (sign-in timeouts, Discord
+    // channels) or while a made channel is waiting to close.
+    const waiting = Object.values((this.chanState && this.chanState.temp) || {}).some((t) => t.emptySince);
+    if (this.ctx.getWebSockets().length || waiting) await this.ctx.storage.setAlarm(Date.now() + 15000);
   }
 
   // ---------- the Games list (dadops.gg) ----------
@@ -397,7 +399,6 @@ export class Radio {
         if (JSON.stringify(voice) !== JSON.stringify(a.voice || null)) { a.voice = voice; ws.serializeAttachment(a); changed = true; }
       }));
     }
-    if (this.seatsTick()) changed = true;
     if (changed) this.pushRoster();
   }
 
@@ -418,103 +419,20 @@ export class Radio {
     }
   }
 
-  // ---------- FTL seats ----------
-  seats() {
-    if (this.seatState.day !== opDay()) { this.seatState = { day: opDay(), list: {} }; this.saveSeats(); } // fresh every op night
-    return this.seatState.list;
-  }
-  saveSeats() { this.ctx.waitUntil(this.ctx.storage.put("seats", this.seatState)); }
-  seatOf(userId) { const l = this.seats(); return Object.keys(l).find((ch) => l[ch].userId === userId) || null; }
-  // A team channel, for any game: a voice channel in The Rally Point's
-  // category (Horton's tonight's channels like "⚔️ Assault 1" or "🍺 FOB Crew 2",
-  // Alpha Squad...) or in a game's own voice category from the Games list
-  // (like Gray Zone's), except the muster channels (The Rally Point, a game's
-  // muster) and the AFK channel; or anything named "Fireteam 2" / "FT2",
-  // wherever it is.
-  isFireteam(ch) {
-    ch = String(ch);
-    const n = this.chanNames && this.chanNames.get(ch);
-    if (!n) return false;
-    const rally = String(this.env.DISCORD_RALLY_POINT_ID || "");
-    const games = this.games || [];
-    if (ch === rally || ch === this.afkId || games.some((g) => g.muster === ch) || /kids\s*woke|back\s*booth|\bafk\b/i.test(n)) return false;
-    if (/^FT\d+$/.test(voiceTag(n))) return true;
-    const info = this.chanInfo && this.chanInfo.get(ch), home = this.chanInfo && this.chanInfo.get(rally);
-    if (!info || info.type !== 2 || !info.parent) return false;
-    if (home && home.parent && info.parent === home.parent) return true;
-    return games.some((g) => g.voiceCat && g.voiceCat === info.parent);
-  }
-  // Which game a team channel belongs to: the game whose voice category it's
-  // in, or none (the main channels, used by every game).
+  // Which game a Discord voice channel belongs to: the game whose voice
+  // category (Games list) it's in, or none (the main channels, any game).
   gameOfChannel(ch) {
     const info = this.chanInfo && this.chanInfo.get(String(ch));
     const g = info && info.parent ? (this.games || []).find((x) => x.voiceCat === info.parent) : null;
     return g ? g.key : null;
   }
-  canTalk(a, net) {
-    if (a.can.talk.includes(net)) return true;
-    const def = this.nets()[net];
-    return !!def && def.talk === "lead" && a.me.level === "private" && !!this.seatOf(a.me.id);
-  }
-  // After someone gains or loses a seat: a seat holder goes on Command to talk;
-  // someone who can no longer talk there drops back to listening.
-  fixCommand(ws, a, gotSeat) {
-    const nets = new Set(a.nets), mon = new Set(a.monitor || []);
-    if (gotSeat) { nets.add("command"); mon.delete("command"); }
-    else if (nets.has("command") && !this.canTalk(a, "command")) mon.add("command");
-    if (!this.nets().command) nets.delete("command");
-    a.nets = this.netKeys().filter((n) => nets.has(n));
-    a.monitor = a.nets.filter((n) => mon.has(n));
-    let stopped = false;
-    if (a.talking === "command" && (a.monitor.includes("command") || !a.nets.includes("command"))) { a.talking = null; stopped = true; }
-    ws.serializeAttachment(a);
-    this.send(ws, { t: "mine", nets: a.nets, monitor: a.monitor });
-    if (stopped) this.broadcast({ t: "talking", conn: a.conn, net: null });
-  }
-  dropSeat(ch) {
-    const l = this.seats(), seat = l[ch];
-    if (!seat) return;
-    delete l[ch]; this.saveSeats();
-    const m = this.members().find(({ a }) => a.me.id === seat.userId);
-    if (m) this.fixCommand(m.ws, m.a, false);
-  }
-  giveSeat(ch, ws, a, by) {
-    const l = this.seats();
-    const old = this.seatOf(a.me.id);
-    if (old && old !== ch) delete l[old]; // one seat per person
-    l[ch] = { userId: a.me.id, callsign: a.me.callsign, at: Date.now(), by, awaySince: null };
-    this.saveSeats();
-    this.fixCommand(ws, a, true);
-  }
-  // A seat frees itself once its FTL has been out of that channel (or off Dad Net) for a minute.
-  seatsTick(now = Date.now()) {
-    const l = this.seats();
-    let changed = false;
-    for (const ch of Object.keys(l)) {
-      const seat = l[ch];
-      const m = this.members().find(({ a }) => a.me.id === seat.userId);
-      const here = m && m.a.voice && m.a.voice.id === ch;
-      if (here) { if (seat.awaySince) { seat.awaySince = null; this.saveSeats(); } continue; }
-      if (!seat.awaySince) { seat.awaySince = now; this.saveSeats(); continue; }
-      if (now - seat.awaySince > (+this.env.SEAT_AWAY_MS || 60e3)) { this.dropSeat(ch); changed = true; }
-    }
-    return changed;
-  }
-  seatsView() {
-    const l = this.seats(), ms = this.members();
-    const chans = new Set(Object.keys(l));
-    for (const { a } of ms) if (a.voice && a.voice.id && this.isFireteam(a.voice.id)) chans.add(a.voice.id);
-    // In the order Discord lists them.
-    const pos = (ch) => { const i = this.chanInfo && this.chanInfo.get(ch); return i ? i.position : 9999; };
-    const name = (ch) => (this.chanNames && this.chanNames.get(ch)) || "";
-    return [...chans].sort((x, y) => pos(x) - pos(y) || name(x).localeCompare(name(y), "en", { numeric: true })).map((ch) => {
-      const name = (this.chanNames && this.chanNames.get(ch)) || "Fireteam";
-      const seat = l[ch];
-      const holder = seat ? ms.find(({ a }) => a.me.id === seat.userId) : null;
-      const game = this.gameOfChannel(ch);
-      return { ch, name, tag: voiceTag(name), game, gameLabel: game ? this.gameLabel(game) : null, count: ms.filter(({ a }) => a.voice && a.voice.id === ch).length,
-        holder: seat ? { id: seat.userId, callsign: seat.callsign, conn: holder ? holder.a.conn : null, away: !!seat.awaySince } : null };
-    });
+  // What game someone's playing, as far as Dad Net can tell: the game of the
+  // Discord channel they're in, or of the op they're leading tonight.
+  gameOf(a) {
+    const g = a.voice && a.voice.id ? this.gameOfChannel(a.voice.id) : null;
+    if (g) return g;
+    const lead = (a.me.ops || []).find((o) => o.mine);
+    return lead ? lead.game : null;
   }
 
   members() {
@@ -527,13 +445,11 @@ export class Radio {
   }
 
   roster() {
-    const l = this.seats();
-    const ftlOf = (id) => { const ch = Object.keys(l).find((c) => l[c].userId === id); return ch ? voiceTag(this.chanNames && this.chanNames.get(ch)) : null; };
     return this.members().map(({ a }) => ({
-      id: a.me.id, conn: a.conn, callsign: a.me.callsign, rank: a.me.rank || null, level: a.me.level, staff: a.me.staff,
-      squadLeader: a.me.squadLeader, voice: a.voice ? { name: a.voice.name, tag: a.voice.tag, id: a.voice.id } : null,
-      ftl: ftlOf(a.me.id), lead: !!(a.can && a.can.talk.includes("command")),
-      nets: a.nets, monitor: a.monitor || [], talking: a.talking || null,
+      id: a.me.id, conn: a.conn, callsign: a.me.callsign, rank: a.me.rank || null, staff: a.me.staff,
+      lead: (a.me.ops || []).some((o) => o.mine), game: this.gameOf(a),
+      voice: a.voice ? { name: a.voice.name, tag: a.voice.tag, id: a.voice.id } : null,
+      channel: a.channel || null, talking: a.talking || null,
       published: !!(a.sessionId && a.trackName),
     }));
   }
@@ -573,52 +489,48 @@ export class Radio {
 
   send(ws, msg) { try { ws.send(JSON.stringify(msg)); } catch {} }
   broadcast(msg) { const s = JSON.stringify(msg); for (const { ws } of this.members()) { try { ws.send(s); } catch {} } }
-  pushRoster() { this.broadcast({ t: "roster", members: this.roster(), seats: this.seatsView() }); this.noteChange(); }
+  pushRoster() { this.broadcast({ t: "roster", members: this.roster() }); this.noteChange(); }
 
-  // ---------- telling dadops.gg (Horton's posts and the op card) ----------
-  // Who's on Command (talking, not just listening) with their seat or role,
-  // and each team's FTL. Callsigns only: no Discord IDs, nothing anyone said.
+  // ---------- telling dadops.gg (Horton's lineup card) ----------
+  // Who's in which radio channel. Sent in the shape the website already
+  // reads: "command" lists everyone in a channel, with the channel's name as
+  // their role, so the lineup card reads "Bob (Alpha), Jim (Gray Zone Leads)".
+  // "channels" is the full picture, for the website to use later.
+  // Callsigns only: no Discord IDs, nothing anyone said.
   reportState() {
-    const ms = this.members();
-    const tagOf = (ch) => voiceTag(this.chanNames && this.chanNames.get(ch));
-    const people = new Map(), listening = new Set(), onNet = new Set();
-    for (const { a } of ms) {
-      onNet.add(a.me.id);
-      if (!(a.nets || []).includes("command")) continue;
-      if ((a.monitor || []).includes("command")) { listening.add(a.me.id); continue; }
-      const seat = this.seatOf(a.me.id);
-      const role = seat ? `${tagOf(seat)} FTL` : a.me.squadLeader ? "SL" : a.me.staff ? "S3" : rankAtLeast(a.me.rank, "sgt") ? "Sgt+" : null;
-      people.set(a.me.id, { id: a.me.id, callsign: a.me.callsign, role });
+    const ms = this.members(), list = this.channels();
+    const inChan = ms.filter(({ a }) => a.channel && list[a.channel]);
+    const seen = new Set(), command = [];
+    for (const { a } of inChan) {
+      if (seen.has(a.me.id)) continue;
+      seen.add(a.me.id);
+      command.push({ id: a.me.id, callsign: a.me.callsign, role: list[a.channel].name });
     }
-    for (const id of people.keys()) listening.delete(id);
-    const order = (p) => (p.role === "SL" ? 0 : /FTL$/.test(p.role || "") ? 1 : p.role === "S3" ? 2 : 3);
-    const command = [...people.values()].sort((x, y) => order(x) - order(y) || String(x.role || "").localeCompare(String(y.role || ""), "en", { numeric: true }) || x.callsign.localeCompare(y.callsign));
-    const seats = this.seatsView().map((v) => ({ tag: v.tag, name: v.name, game: v.game, ftl: v.holder ? v.holder.callsign : null, away: !!(v.holder && v.holder.away), count: v.count }));
-    return { on_net: onNet.size, listening: listening.size, command, seats, people: this.peopleState(), calls: (this.calls || []).slice(0, 50) };
+    command.sort((x, y) => x.role.localeCompare(y.role, "en", { numeric: true }) || x.callsign.localeCompare(y.callsign));
+    const channels = Object.entries(list).map(([k, c]) => ({
+      name: c.name, game: c.game || null, temp: c.temp,
+      people: [...new Set(inChan.filter(({ a }) => a.channel === k).map(({ a }) => a.me.callsign))],
+    })).filter((c) => c.people.length);
+    return { on_net: new Set(ms.map(({ a }) => a.me.id)).size, listening: 0, command, seats: [], channels, people: this.peopleState(), calls: (this.calls || []).slice(0, 50) };
   }
   // For the S3's net log and Dad Net hours (140 on the website): everyone on
-  // Dad Net, the nets they're on (talk or listen), their seat on Command, and
-  // whether they're in a Dad Ops Discord voice channel (not Kids Woke Up),
-  // which is when their time counts. Website account IDs only, nothing said.
+  // Dad Net, the channel they're in, and whether they're in a Dad Ops Discord
+  // voice channel (not Kids Woke Up), which is when their time counts.
+  // Website account IDs only, nothing said.
   peopleState() {
-    const nets = this.nets(), tagOf = (ch) => voiceTag(this.chanNames && this.chanNames.get(ch));
+    const list = this.channels();
     const byId = new Map();
     for (const { a } of this.members()) {
-      const p = byId.get(a.me.id) || { id: a.me.id, nets: {}, role: null, counting: false };
-      for (const n of a.nets || []) {
-        const mode = (a.monitor || []).includes(n) ? "listen" : "talk";
-        if (p.nets[n] !== "talk") p.nets[n] = mode; // two windows open: talk wins
+      const p = byId.get(a.me.id) || { id: a.me.id, nets: [], role: null, counting: false };
+      if (a.channel && list[a.channel] && !p.nets.some((n) => n.net === a.channel)) {
+        p.nets.push({ net: a.channel, name: list[a.channel].name, mode: "talk" });
+        p.role = p.role || list[a.channel].name;
       }
-      const seat = this.seatOf(a.me.id);
-      p.role = p.role || (seat ? `${tagOf(seat)} FTL` : a.me.squadLeader ? "SL" : a.me.staff ? "S3" : null);
       const v = a.voice;
       if (v && v.id && v.id !== this.afkId && !/kids\s*woke|\bafk\b/i.test(v.name || "")) p.counting = true;
       byId.set(a.me.id, p);
     }
-    return [...byId.values()].map((p) => ({
-      id: p.id, role: p.role, counting: p.counting,
-      nets: Object.entries(p.nets).map(([net, mode]) => ({ net, name: (nets[net] && nets[net].name) || net, mode })),
-    }));
+    return [...byId.values()];
   }
   // A direct call started: noted once per pair every 5 minutes, sent with the next report.
   noteCall(fromId, toId) {
@@ -680,42 +592,52 @@ export class Radio {
         if (me.error) { reply({ t: "denied", reason: me.error, signIn: !!me.signIn }); try { ws.close(4003, "Not allowed"); } catch {} return; }
         me.ops = this.opsView(me.ops);
         me.tonight = me.ops.find((o) => o.mine) || me.ops[0] || null;
-        const allNets = this.nets();
-        const can = rights(me, allNets);
         const conn = crypto.randomUUID().slice(0, 8);
-        // Everyone hears the always-on nets (All-call). The rest are opt-in.
-        const nets = can.listen.filter((n) => !allNets[n].joinable);
-        ws.serializeAttachment({ state: "on", me, can, conn, nets, talking: null });
-        reply({ t: "welcome", me: { ...me, discordId: undefined }, can, conn, nets: allNets, presets: Object.fromEntries(Object.entries(PRESETS).map(([k, p]) => [k, p.name])), roster: this.roster(), seats: this.seatsView() });
+        ws.serializeAttachment({ state: "on", me, conn, channel: null, talking: null });
+        reply({ t: "welcome", me: { ...me, discordId: undefined }, conn, channels: this.channels(), games: this.gameList(), roster: this.roster() });
         this.pushRoster();
         this.ctx.waitUntil(this.voiceTick()); // look up their Discord channel straight away
         return;
       }
       if (a.state !== "on") return;
 
+      // One channel at a time: joining one leaves the one you were in.
       if (msg.t === "join" || msg.t === "leave") {
-        const net = msg.net, NS = this.nets();
-        if (!NS[net] || !NS[net].joinable) return reply({ t: "error", reason: "That net can't be joined or left." });
-        if (msg.t === "join" && !a.can.listen.includes(net)) return reply({ t: "error", reason: `${NS[net].name} opens at Private.` });
-        // mode "monitor" = listen only on that net; "talk" (or none) = listen and talk.
-        const nets = new Set(a.nets), mon = new Set(a.monitor || []);
-        const listenOnly = msg.mode === "monitor" || !this.canTalk(a, net); // e.g. Command without a seat or Sergeant
-        if (msg.t === "join") { nets.add(net); listenOnly ? mon.add(net) : mon.delete(net); }
-        else { nets.delete(net); mon.delete(net); }
-        a.nets = Object.keys(NS).filter((n) => nets.has(n));
-        a.monitor = a.nets.filter((n) => mon.has(n));
-        let stopped = false;
-        if (a.talking && (!a.nets.includes(a.talking) || a.monitor.includes(a.talking))) { a.talking = null; stopped = true; }
+        const list = this.channels();
+        const ch = msg.t === "join" ? String(msg.ch || "") : null;
+        if (ch && !list[ch]) return reply({ t: "error", reason: "That channel's closed." });
+        if (a.talking) { a.talking = null; this.broadcast({ t: "talking", conn: a.conn, net: null }); }
+        a.channel = ch;
         ws.serializeAttachment(a);
-        reply({ t: "ok", nets: a.nets, monitor: a.monitor });
-        if (stopped) this.broadcast({ t: "talking", conn: a.conn, net: null });
+        reply({ t: "ok", channel: a.channel });
+        this.channels(); // a made channel starts (or stops) its 5-minute clock
+        await this.keepTicking();
+        this.broadcast({ t: "channels", channels: this.channels(), games: this.gameList() });
         this.pushRoster();
+        return;
+      }
+
+      if (msg.t === "chan:new") {
+        const r = this.makeChannel(a, msg);
+        if (r.error) return reply({ t: "error", reason: r.error });
+        if (a.talking) { a.talking = null; this.broadcast({ t: "talking", conn: a.conn, net: null }); }
+        a.channel = r.key; // you're in the channel you made
+        ws.serializeAttachment(a);
+        reply({ t: "ok", key: r.key, channel: r.key });
+        this.pushChannels();
+        return;
+      }
+
+      if (/^chan:/.test(msg.t)) {
+        const r = this.channelsCmd(a, msg);
+        if (r.error) return reply({ t: "error", reason: r.error });
+        reply({ t: "ok", key: r.key });
+        this.pushChannels();
         return;
       }
 
       // The direct line: talk to one person (msg.direct = their conn).
       if (msg.t === "talk" && msg.direct) {
-        if (a.me.level !== "private") return reply({ t: "error", reason: "The direct line opens at Private." });
         if (!(a.sessionId && a.trackName)) return reply({ t: "error", reason: "Your mic isn't connected yet." });
         const to = this.members().find(({ a: b }) => b.conn === msg.direct);
         if (!to || to.a.conn === a.conn) return reply({ t: "error", reason: "They're not on Dad Net right now." });
@@ -731,47 +653,12 @@ export class Radio {
       if (msg.t === "talk") {
         if (a.direct) { this.endDirect(a); ws.serializeAttachment(a); }
         const net = msg.net || null;
-        if (net && (!this.canTalk(a, net) || !a.nets.includes(net))) return reply({ t: "error", reason: net === "command" ? "Take your team's FTL seat to talk on Command." : "You can't talk on that net." });
-        if (net && (a.monitor || []).includes(net)) return reply({ t: "error", reason: "You're only monitoring that net." });
+        if (net && a.channel !== net) return reply({ t: "error", reason: "Join that channel to talk on it." });
         if (net && !(a.sessionId && a.trackName)) return reply({ t: "error", reason: "Your mic isn't connected yet." });
         if ((a.talking || null) === net) return;
         a.talking = net;
         ws.serializeAttachment(a);
         this.broadcast({ t: "talking", conn: a.conn, net });
-        return;
-      }
-
-      if (/^nets:/.test(msg.t)) {
-        const r = this.netsCmd(a, msg);
-        return reply(r.error ? { t: "error", reason: r.error } : { t: "ok", key: r.key });
-      }
-
-      if (msg.t === "seat") {
-        const ch = String(msg.ch || "");
-        const l = this.seats();
-        const boss = a.me.staff || a.me.squadLeader; // tonight's Squad Leader and S3 run the board
-        if (msg.op === "claim") {
-          if (a.me.level !== "private") return reply({ t: "error", reason: "FTL seats open at Private." });
-          if (!a.voice || a.voice.id !== ch || !this.isFireteam(ch)) return reply({ t: "error", reason: "Join that team's Discord channel first." });
-          if (l[ch] && l[ch].userId !== a.me.id) return reply({ t: "error", reason: `${l[ch].callsign} already has that seat.` });
-          this.giveSeat(ch, ws, a, a.me.id);
-        } else if (msg.op === "release") {
-          if (!l[ch] || (l[ch].userId !== a.me.id && !boss)) return reply({ t: "error", reason: "That isn't your seat." });
-          this.dropSeat(ch);
-        } else if (msg.op === "assign") {
-          if (!boss) return reply({ t: "error", reason: "Only tonight's Squad Leader or S3 can assign seats." });
-          const t = this.members().find(({ a: b }) => b.conn === msg.conn);
-          if (!t) return reply({ t: "error", reason: "They're not on Dad Net right now." });
-          if (t.a.me.level !== "private") return reply({ t: "error", reason: "FTL seats open at Private." });
-          if (!this.isFireteam(ch)) return reply({ t: "error", reason: "That isn't a team channel." });
-          if (l[ch] && l[ch].userId !== t.a.me.id) this.dropSeat(ch);
-          this.giveSeat(ch, t.ws, t.a, a.me.id);
-        } else if (msg.op === "clear") {
-          if (!boss) return reply({ t: "error", reason: "Only tonight's Squad Leader or S3 can clear seats." });
-          this.dropSeat(ch);
-        } else return;
-        reply({ t: "ok" });
-        this.pushRoster();
         return;
       }
 
@@ -793,7 +680,6 @@ export class Radio {
       }
 
       if (msg.t === "publish") {
-        if (!a.can.talk.length) return reply({ t: "error", reason: "You're listen-only." });
         if (!a.sessionId) return reply({ t: "error", reason: "No voice session yet." });
         if (typeof msg.sdp !== "string" || typeof msg.mid !== "string") return;
         const trackName = `mic-${a.conn}`;
@@ -843,7 +729,11 @@ export class Radio {
       ws.serializeAttachment({ state: "gone" });
       if (a.talking) this.broadcast({ t: "talking", conn: a.conn, net: null });
       if (a.direct) this.endDirect(a);
-      this.seatsTick(); // starts the one-minute clock on their FTL seat, if they had one
+      if (a.channel) { // a made channel they were last in starts its 5-minute clock
+        this.channels();
+        await this.keepTicking();
+        this.broadcast({ t: "channels", channels: this.channels(), games: this.gameList() });
+      }
       this.pushRoster();
     }
   }

@@ -1,5 +1,5 @@
 // Dad Net - the Battle Board.
-// Tonight's op (any game), the squad board (teams, FTLs, who's where), your comms,
+// Tonight's op (any game), who's in which radio channel, your comms,
 // two timers and a notepad. The radio page (radio.js) sends it what's going
 // on through a BroadcastChannel; the board never connects to the net itself,
 // so opening or closing it can't drop you off the radio.
@@ -43,7 +43,7 @@ function draw() {
     ban.hidden = true;
   }
   const on = S && S.signedIn && !S.off && S.me;
-  $("who").textContent = on ? `${RANKS[S.me.rank] ? RANKS[S.me.rank] + " " : ""}${S.me.callsign}${S.me.squadLeader ? " · Squad Leader tonight" : ""}${S.me.staff ? " · S3" : ""}` : S && S.callsign ? S.callsign : "Dad Net";
+  $("who").textContent = on ? `${RANKS[S.me.rank] ? RANKS[S.me.rank] + " " : ""}${S.me.callsign}${S.me.staff ? " · S3" : ""}` : S && S.callsign ? S.callsign : "Dad Net";
   op(on ? S.tonight : undefined, on ? S.ops : undefined);
   squad(on);
   comms(on);
@@ -84,52 +84,45 @@ function span(ms) {
   return h ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`;
 }
 
-// ---------- squad board ----------
-const netBadges = (p) => (p.nets || []).filter((n) => n !== "allcall").map((n) => {
-  const net = S.nets[n] || { short: n };
-  const mon = (p.monitor || []).includes(n);
-  return `<span class="nb ${p.talking === n ? "live" : ""} ${mon ? "mon" : ""}" title="${esc(net.name || n)}${mon ? " (listening)" : ""}">${esc(net.short || n)}</span>`;
-}).join("");
+// ---------- who's on the radio ----------
+// Each radio channel with the people in it (their Discord channel and game
+// alongside), then everyone on Dad Net who isn't in a channel.
 const person = (p) => `<li class="${p.talking ? "live" : ""}${p.conn === S.conn ? " me" : ""}${S.direct && S.direct.pick === p.conn ? " picked" : ""}"${p.conn !== S.conn && S.direct && S.direct.can ? ` data-pick="${esc(p.conn)}" title="Pick ${esc(p.callsign)} for your direct line"` : ""}><span class="cs">${S.direct && S.direct.pick === p.conn ? "📞 " : ""}${esc(p.callsign)}${p.conn === S.conn ? " (you)" : ""}</span>` +
-  `${p.rank && RANKS[p.rank] ? `<span class="rk">${RANKS[p.rank]}</span>` : ""}<span class="grow"></span>${netBadges(p)}${p.talking ? '<span class="tx">TALKING</span>' : ""}</li>`;
+  `${p.rank && RANKS[p.rank] ? `<span class="rk">${RANKS[p.rank]}</span>` : ""}<span class="grow"></span>${p.voice ? `<span class="nb" title="Their Discord channel">${esc(p.voice.tag || p.voice.name)}</span>` : ""}${p.talking ? '<span class="tx">TALKING</span>' : ""}</li>`;
 
 function squad(on) {
-  if (!on) { $("sl-line").innerHTML = "Squad Leader: <b>--</b>"; $("teams").innerHTML = ""; $("others").innerHTML = ""; return; }
-  const sl = S.roster.find((p) => p.squadLeader);
-  $("sl-line").innerHTML = `Squad Leader: <b>${sl ? esc(sl.callsign) : "none on Dad Net"}</b>${sl && sl.talking ? ' <span class="tx">TALKING</span>' : ""}`;
-  const seats = S.seats || [];
-  const inTeam = new Set();
-  $("teams").innerHTML = seats.length ? seats.map((st) => {
-    const ppl = S.roster.filter((p) => p.voice && p.voice.id === st.ch);
-    ppl.forEach((p) => inTeam.add(p.conn));
-    const h = st.holder, holderLive = h && S.roster.some((p) => p.id === h.id && p.talking === "command");
-    return `<div class="team${holderLive ? " live" : ""}"><div class="thead"><span class="ttag">${esc(st.tag)}${st.gameLabel ? `<span class="tg">${esc(st.gameLabel)}</span>` : ""}</span><span class="tname">${esc(st.name)}</span><span class="grow"></span>` +
-      `<span class="tftl">FTL: ${h ? `<b>${esc(h.callsign)}</b>${h.away ? " (away)" : ""}` : '<span class="open">OPEN</span>'}</span></div>` +
-      `<ul>${ppl.map(person).join("") || '<li class="muted">Nobody from Dad Net in this channel</li>'}</ul></div>`;
-  }).join("") : '<p class="muted">No teams yet. Teams show up when people are in a team channel in Discord, for any game.</p>';
-  const rest = S.roster.filter((p) => !inTeam.has(p.conn));
-  const groups = new Map();
-  for (const p of rest) { const k = p.voice ? p.voice.name : "Not in Discord voice"; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(p); }
-  $("others").innerHTML = rest.length ? `<h3>ELSEWHERE</h3>` + [...groups].map(([k, ppl]) => `<div class="team other"><div class="thead"><span class="tname">${esc(k)}</span></div><ul>${ppl.map(person).join("")}</ul></div>`).join("") : "";
+  if (!on) { $("sl-line").innerHTML = "Your channel: <b>--</b>"; $("teams").innerHTML = ""; $("others").innerHTML = ""; return; }
+  const chans = S.channels || {}, mine = S.channel && chans[S.channel];
+  $("sl-line").innerHTML = `Your channel: <b>${mine ? esc(mine.name) : "none"}</b>`;
+  const used = Object.entries(chans).filter(([k]) => S.roster.some((p) => p.channel === k));
+  $("teams").innerHTML = used.length ? used.map(([k, c]) => {
+    const ppl = S.roster.filter((p) => p.channel === k);
+    const live = ppl.some((p) => p.talking === k);
+    return `<div class="team${live ? " live" : ""}"><div class="thead"><span class="ttag">${esc(c.short)}</span><span class="tname">${esc(c.name)}</span>` +
+      `${(c.games || []).map((g) => `<span class="tg">${esc(g)}</span>`).join("")}<span class="grow"></span><span class="tftl">${ppl.length} in it</span></div>` +
+      `<ul>${ppl.map(person).join("")}</ul></div>`;
+  }).join("") : '<p class="muted">Nobody is in a radio channel yet.</p>';
+  const rest = S.roster.filter((p) => !p.channel || !chans[p.channel]);
+  $("others").innerHTML = rest.length ? `<h3>ON DAD NET, NOT IN A CHANNEL</h3><div class="team other"><ul>${rest.map(person).join("")}</ul></div>` : "";
 }
 
 // ---------- comms ----------
 function comms(on) {
-  if (!on) { $("comms").innerHTML = '<p class="muted">Get on net to see your nets and keys.</p>'; return; }
-  const me = S.roster.find((p) => p.conn === S.conn) || { nets: [], monitor: [] };
-  const rows = Object.entries(S.nets).filter(([k]) => me.nets.includes(k)).map(([k, n]) => {
-    const mon = (me.monitor || []).includes(k);
-    const talker = S.roster.find((p) => p.talking === k);
-    const count = S.roster.filter((p) => (p.nets || []).includes(k)).length;
-    const mode = S.tx === k ? '<span class="tx">YOU</span>' : mon || !n.key ? '<span class="mode">LISTEN</span>' : n.key === "no key" ? '<span class="mode">NO KEY SET</span>' : `<span class="kk">${esc(n.key)}</span>`;
-    return `<tr class="${talker ? "live" : ""}"><th>${esc(n.name)}</th><td>${count} on</td><td class="who">${talker ? esc(talker.callsign) : ""}</td><td class="r">${mode}</td></tr>`;
-  }).join("");
+  if (!on) { $("comms").innerHTML = '<p class="muted">Get on net to see your channel and keys.</p>'; return; }
+  const c = S.channel && (S.channels || {})[S.channel];
+  let rows = "";
+  if (c) {
+    const talker = S.roster.find((p) => p.talking === S.channel);
+    const count = S.roster.filter((p) => p.channel === S.channel).length;
+    const mode = S.tx === S.channel ? '<span class="tx">YOU</span>' : S.talkKey === "no key" ? '<span class="mode">NO KEY SET</span>' : `<span class="kk">${esc(S.talkKey)}</span>`;
+    rows = `<tr class="${talker ? "live" : ""}"><th>${esc(c.name)}</th><td>${count} in it</td><td class="who">${talker ? esc(talker.callsign) : ""}</td><td class="r">${mode}</td></tr>`;
+  }
   const d = S.direct || {};
   const who = (c) => (S.roster.find((p) => p.conn === c) || {}).callsign || "";
   const dl = d.tx ? `<tr class="live"><th>Direct</th><td></td><td class="who">${esc(who(d.tx))}</td><td class="r"><span class="tx">YOU</span></td></tr>`
     : (d.incoming || []).length ? `<tr class="live"><th>Direct</th><td></td><td class="who">${esc(d.incoming.join(", "))}</td><td class="r"><span class="mode">TO YOU</span></td></tr>`
     : d.can ? `<tr><th>Direct</th><td>${d.to ? esc(who(d.to)) : "nobody picked"}</td><td class="who"></td><td class="r">${d.key && d.key !== "None" ? `<span class="kk">${esc(d.key)}</span>` : '<span class="mode">NO KEY SET</span>'}</td></tr>` : "";
-  $("comms").innerHTML = rows || dl ? `<table><tbody>${rows}${dl}</tbody></table>${d.can ? '<p class="muted pickhint">Click a name on the squad board to pick them for your direct line.</p>' : ""}` : '<p class="muted">You\'re not on any nets yet.</p>';
+  $("comms").innerHTML = rows || dl ? `<table><tbody>${rows}${dl}</tbody></table>${d.can ? '<p class="muted pickhint">Click a name on the board to pick them for your direct line.</p>' : ""}` : '<p class="muted">You\'re not in a radio channel yet.</p>';
 }
 
 // A name clicked on the squad board: the radio picks them for the direct line.
