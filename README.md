@@ -2,22 +2,36 @@
 
 DAD Ops' own radio (it used to be called DAD Ops Radio; the repo keeps its old name).
 
-Extra voice nets on top of Discord, so fireteam leads can reach each other
-without swapping channels. Fireteams keep talking in their Discord channels
-as normal. The radio adds:
+Extra voice nets on top of Discord, so team leads can reach each other
+without swapping channels, in **any game the crew plays** (WARDOGS, Gray Zone,
+studio playtests, whatever's next). Teams keep talking in their Discord
+channels as normal. The radio starts with these nets:
 
 | Net | Who | Notes |
 |---|---|---|
 | **Command** | Talk: whoever holds a fireteam's **FTL seat**, Sergeants and up, tonight's Squad Leader and S3. Listen: Private and up | Fireteam leads talking to each other. Left ear by default |
-| **Recon** | Private and up | Scouts and snipers. Right ear by default |
-| **Air Support** | Private and up | Heli pilots and air support. Right ear by default |
-| **Logistics / Vehicles** | Private and up | Drivers and supply runs. Right ear by default |
+| **Recon** | Private and up | Scouts, snipers and spotters. Right ear by default |
+| **Support** | Private and up | Drivers, pilots, medics, supply runs: whatever the game has. Right ear by default |
 | **All-call** | Everyone listens; S3 and tonight's Squad Leader talk | Both ears, chirp first |
 
-**FTL seats:** fireteams stay in Discord. Every team channel in Discord gets one
-FTL seat: any voice channel in The Rally Point's category (Horton's op-night
-channels like "⚔️ Assault 1", Alpha Squad...) except The Rally Point and the
-AFK channel, plus anything named "Fireteam 2" or "FT2". Anyone Private+ in that channel can click
+**Sets of nets for each game (v0.8):** the Nets screen's **Load a set of nets**
+swaps in a ready-made set: Any game (the starting set above), WARDOGS
+(Recon, Air Support, Logistics / Vehicles), Gray Zone (Recon, LZ / Medevac,
+Extract) or Studio playtest (Testers, Bug Calls, which Recruits can hear too).
+Every set has Command and All-call. The sets are `PRESETS` in `src/worker.js`.
+
+**Games (v0.8):** Dad Net reads the dadops.gg **Games list** (`fronts`, the
+games that are switched on) every 5 minutes. Tonight's op can be from any
+game: the Battle Board shows its game, its muster channel, and any other op
+running the same night. Leading any game's op makes you tonight's Squad Leader.
+
+**FTL seats:** teams stay in Discord. Every team channel in Discord gets one
+FTL seat, for any game: any voice channel in The Rally Point's category
+(Horton's op-night channels like "⚔️ Assault 1", Alpha Squad...), any voice
+channel in a game's own voice category from the Games list (like Gray Zone's),
+except The Rally Point, a game's muster channel and the AFK channel, plus
+anything named "Fireteam 2" or "FT2". Seats in a game's own category show
+that game's name. Anyone Private+ in that channel can click
 **Take FTL**; it puts them on Command in Talk mode. Tonight's Squad Leader and
 S3 can assign, change or clear seats. A seat frees itself about a minute after
 its FTL leaves that Discord channel (or Dad Net), and all seats reset each op

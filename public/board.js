@@ -1,5 +1,5 @@
 // Dad Net - the Battle Board.
-// Tonight's op, the squad board (fireteams, FTLs, who's where), your comms,
+// Tonight's op (any game), the squad board (teams, FTLs, who's where), your comms,
 // two timers and a notepad. The radio page (radio.js) sends it what's going
 // on through a BroadcastChannel; the board never connects to the net itself,
 // so opening or closing it can't drop you off the radio.
@@ -44,22 +44,33 @@ function draw() {
   }
   const on = S && S.signedIn && !S.off && S.me;
   $("who").textContent = on ? `${RANKS[S.me.rank] ? RANKS[S.me.rank] + " " : ""}${S.me.callsign}${S.me.squadLeader ? " · Squad Leader tonight" : ""}${S.me.staff ? " · S3" : ""}` : S && S.callsign ? S.callsign : "Dad Net";
-  op(on ? S.tonight : undefined);
+  op(on ? S.tonight : undefined, on ? S.ops : undefined);
   squad(on);
   comms(on);
 }
 
 // ---------- tonight's op ----------
-let opInfo = null;
-function op(t) {
+// Any game's op: yours if you're leading one, otherwise the first one up.
+// Other ops running tonight (another game, a playtest) are listed under it.
+let opInfo = null, opList = [];
+function op(t, list) {
   if (t !== undefined) opInfo = t;
+  if (list !== undefined) opList = Array.isArray(list) ? list : [];
   const o = opInfo;
+  const more = opList.filter((x) => !o || x.startsAt !== o.startsAt || x.title !== o.title);
+  $("op-more").innerHTML = more.map((x) => `<li><span class="opgame">${esc(x.gameLabel || x.game || "")}</span><span class="grow">${esc(x.title)}</span><span class="muted">${esc(new Date(x.startsAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }))}</span></li>`).join("");
+  $("op-more").hidden = !more.length;
   if (!o) {
+    $("op-game").hidden = true;
     $("op-title").textContent = "No op on right now";
-    $("op-details").textContent = "Motor Pool Monday · Cold Zone Wednesday · Hot Zone Friday · The Long Push Saturday. 8 PM ET.";
+    $("op-details").textContent = "Op nights for every game are on the dadops.gg calendar.";
     $("op-count-lbl").textContent = "Next up"; $("op-count").textContent = "--"; $("op-start").textContent = "--";
+    $("op-note").textContent = "Muster 15 minutes early.";
     return;
   }
+  $("op-game").hidden = !(o.gameLabel || o.game);
+  $("op-game").textContent = o.gameLabel || o.game || "";
+  $("op-note").textContent = `Muster${o.muster ? " in " + o.muster : ""} 15 minutes early.`;
   $("op-title").textContent = o.title;
   $("op-details").textContent = o.details || "";
   const start = new Date(o.startsAt).getTime(), muster = start - 15 * 60e3, now = Date.now();
@@ -92,10 +103,10 @@ function squad(on) {
     const ppl = S.roster.filter((p) => p.voice && p.voice.id === st.ch);
     ppl.forEach((p) => inTeam.add(p.conn));
     const h = st.holder, holderLive = h && S.roster.some((p) => p.id === h.id && p.talking === "command");
-    return `<div class="team${holderLive ? " live" : ""}"><div class="thead"><span class="ttag">${esc(st.tag)}</span><span class="tname">${esc(st.name)}</span><span class="grow"></span>` +
+    return `<div class="team${holderLive ? " live" : ""}"><div class="thead"><span class="ttag">${esc(st.tag)}${st.gameLabel ? `<span class="tg">${esc(st.gameLabel)}</span>` : ""}</span><span class="tname">${esc(st.name)}</span><span class="grow"></span>` +
       `<span class="tftl">FTL: ${h ? `<b>${esc(h.callsign)}</b>${h.away ? " (away)" : ""}` : '<span class="open">OPEN</span>'}</span></div>` +
       `<ul>${ppl.map(person).join("") || '<li class="muted">Nobody from Dad Net in this channel</li>'}</ul></div>`;
-  }).join("") : '<p class="muted">No fireteams yet. Fireteams show up when people are in a "Fireteam" channel in Discord.</p>';
+  }).join("") : '<p class="muted">No teams yet. Teams show up when people are in a team channel in Discord, for any game.</p>';
   const rest = S.roster.filter((p) => !inTeam.has(p.conn));
   const groups = new Map();
   for (const p of rest) { const k = p.voice ? p.voice.name : "Not in Discord voice"; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(p); }

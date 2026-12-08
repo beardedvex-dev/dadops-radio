@@ -144,7 +144,7 @@ async function connect() {
   }
   R.refreshed = false;
   if (w.t !== "welcome") throw new Error(w.reason || "Couldn't get on net.");
-  R.me = w.me; R.can = w.can; R.conn = w.conn; R.nets = w.nets; R.roster = w.roster; R.seats = w.seats || [];
+  R.me = w.me; R.can = w.can; R.conn = w.conn; R.nets = w.nets; R.presets = w.presets || {}; R.roster = w.roster; R.seats = w.seats || [];
   buildNets();
   show("v-net");
   setStatus("Connecting voice", "");
@@ -882,7 +882,7 @@ function buildNets() {
 
 function alertIn(el, text) { const d = el.querySelector('[data-r="desc"]'); d.textContent = text; }
 
-const LEAD_ONLY = "Listen only. Take your fireteam's FTL seat to talk here. Sergeants and up can talk without one.";
+const LEAD_ONLY = "Listen only. Take your team's FTL seat to talk here. Sergeants and up can talk without one.";
 
 function render() {
   if (!R.me || R.off) return;
@@ -1003,7 +1003,7 @@ $("nets").addEventListener("keydown", (e) => { const c = e.target.closest("[data
 const LISTEN_TXT = { member: "Everyone (Recruits too)", private: "Private and up" };
 const TALK_TXT = { private: "Private and up", lead: "Leads: FTL seats, Sergeants and up, Squad Leader, S3", allcall: "Tonight's Squad Leader and S3", s3: "S3 only" };
 const EAR_TXT = { "-1": "Left ear", "0": "Both ears", "1": "Right ear" };
-let netEdit = null, netSure = null;
+let netEdit = null, netSure = null, netPreset = "any";
 function netsScreen() {
   const box = $("nets-screen"); if (!box || $("v-nets").hidden || !R.me) return;
   const keys = Object.keys(R.nets);
@@ -1033,7 +1033,11 @@ function netsScreen() {
       <p class="muted" id="net-err" role="alert"></p>
       <div class="update-line"><button class="join" type="submit">Save</button><button class="ghost small" type="button" id="net-cancel">Cancel</button></div>
     </form>` : `<div class="update-line"><button class="join" id="net-add">Add a net</button><button class="join" id="net-tonight">Add a net for tonight</button>
-      <button class="ghost small ${netSure === "__reset" ? "sure" : ""}" id="net-reset">${netSure === "__reset" ? "Sure? Tap again" : "Put back the starting nets"}</button></div>`}`;
+      <button class="ghost small ${netSure === "__reset" ? "sure" : ""}" id="net-reset">${netSure === "__reset" ? "Sure? Tap again" : "Put back the starting nets"}</button></div>
+    ${Object.keys(R.presets || {}).length ? `<div class="box nform"><div class="label">LOAD A SET OF NETS</div>
+      <p class="muted">Ready-made nets for a game. Loading a set swaps out all the nets above (Command and All-call are in every set).</p>
+      <div class="update-line"><select id="net-preset" aria-label="Which set of nets">${Object.entries(R.presets).map(([k, n]) => `<option value="${esc(k)}"${netPreset === k ? " selected" : ""}>${esc(n)}</option>`).join("")}</select>
+      <button class="join ${netSure === "__preset" ? "sure" : ""}" id="net-load">${netSure === "__preset" ? "Sure? Tap again" : "Load"}</button></div></div>` : ""}`}`;
 }
 async function netsAsk(msg) {
   try { const r = await ask(msg); if (r.t === "error") { flash(r.reason); const e = $("net-err"); if (e) e.textContent = r.reason; return false; } return true; }
@@ -1049,11 +1053,17 @@ $("nets-screen").addEventListener("click", async (e) => {
   }
   if (e.target.id === "net-add" || e.target.id === "net-tonight") { netSure = null; netEdit = { oneOff: e.target.id === "net-tonight", joinable: true, ear: 1 }; netsScreen(); $("net-form")?.querySelector("input")?.focus(); return; }
   if (e.target.id === "net-cancel") { netEdit = null; netsScreen(); return; }
+  if (e.target.id === "net-load") {
+    netPreset = ($("net-preset") || {}).value || netPreset;
+    if (netSure !== "__preset") { netSure = "__preset"; netsScreen(); return; }
+    netSure = null; if (await netsAsk({ t: "nets:preset", preset: netPreset })) flash(`Loaded the ${R.presets[netPreset] || ""} nets.`); netsScreen(); return;
+  }
   if (e.target.id === "net-reset") {
     if (netSure !== "__reset") { netSure = "__reset"; netsScreen(); return; }
     netSure = null; await netsAsk({ t: "nets:reset" }); netsScreen();
   }
 });
+$("nets-screen").addEventListener("change", (e) => { if (e.target.id === "net-preset") { netPreset = e.target.value; if (netSure === "__preset") { netSure = null; netsScreen(); } } });
 $("nets-screen").addEventListener("submit", async (e) => {
   e.preventDefault();
   const fd = new FormData(e.target);
@@ -1065,7 +1075,8 @@ $("nets-open").onclick = () => { netEdit = null; netSure = null; show("v-nets");
 $("nets-back").onclick = () => { netEdit = null; show(R.off ? "v-off" : "v-net"); };
 
 // ---------- fireteams and FTL seats ----------
-// One FTL seat per Discord "Fireteam" channel. Anyone Private+ in that channel can take it;
+// One FTL seat per team channel in Discord, for any game (the main op channels
+// and each game's own voice category from the Games list). Anyone Private+ in that channel can take it;
 // tonight's Squad Leader and S3 can assign, change or clear seats. The seat holder talks on Command.
 function renderSeats() {
   const box = $("fireteams"), seats = R.seats || [];
@@ -1076,7 +1087,7 @@ function renderSeats() {
   box.hidden = false;
   const me = myEntry(), myCh = me && me.voice && me.voice.id;
   const boss = R.me.staff || R.me.squadLeader, priv = R.me.level === "private";
-  box.innerHTML = `<div class="label pad nets-head"><span>FIRETEAMS</span><span class="klbl">${sl ? "Squad Leader: " + esc(sl.callsign) : "No Squad Leader on net"}</span></div>` +
+  box.innerHTML = `<div class="label pad nets-head"><span>TEAMS</span><span class="klbl">${sl ? "Squad Leader: " + esc(sl.callsign) : "No Squad Leader on net"}</span></div>` +
     seats.map((st) => {
       const here = myCh === st.ch, mine = !!st.holder && st.holder.id === R.me.id;
       const inCh = R.roster.filter((p) => p.voice && p.voice.id === st.ch && p.level === "private");
@@ -1089,7 +1100,7 @@ function renderSeats() {
         (st.holder ? '<option value="__clear">Clear seat</option>' : "") + "</select>" : "";
       const holder = st.holder ? `<b>${mine ? "You" : esc(st.holder.callsign)}</b>${st.holder.away ? ' <span class="muted">(away)</span>' : ""}` : '<span class="muted">open</span>';
       return `<div class="ft${mine ? " mine" : ""}${here ? " here" : ""}${talking ? " live" : ""}"><span class="fttag">${esc(st.tag)}</span>` +
-        `<div class="grow"><div class="ftname">${esc(st.name)} · ${st.count} on Dad Net${here ? " · you're here" : ""}</div><div class="ftl">FTL: ${holder}</div></div>${act}${pick}</div>`;
+        `<div class="grow"><div class="ftname">${st.gameLabel ? `<span class="ftgame">${esc(st.gameLabel)}</span> ` : ""}${esc(st.name)} · ${st.count} on Dad Net${here ? " · you're here" : ""}</div><div class="ftl">FTL: ${holder}</div></div>${act}${pick}</div>`;
     }).join("") + (seats.length ? "" : '<p class="muted ftnone">Nobody is in a team channel in Discord yet.</p>');
 }
 async function seatCmd(op, ch, conn) {
@@ -1141,7 +1152,7 @@ function feedBoard() {
   const st = R.off || !R.me ? { off: R.off, signedIn: !!R.me, callsign: R.me && R.me.callsign } : {
     off: false, signedIn: true, status: $("status-text").textContent,
     me: { id: R.me.id, callsign: R.me.callsign, rank: R.me.rank, staff: R.me.staff, squadLeader: R.me.squadLeader, level: R.me.level },
-    tonight: R.me.tonight, conn: R.conn, tx: R.tx,
+    tonight: R.me.tonight, ops: R.me.ops || [], conn: R.conn, tx: R.tx,
     nets: Object.fromEntries(Object.entries(R.nets).map(([k, n]) => [k, { name: n.name, short: n.short, key: canTalkNet(k) ? (S(k).key ? keyLabel(S(k).key) : "no key") : null }])),
     roster: R.roster.map((p) => ({ id: p.id, conn: p.conn, callsign: p.callsign, rank: p.rank, squadLeader: p.squadLeader, staff: p.staff,
       voice: p.voice, ftl: p.ftl, nets: p.nets, monitor: p.monitor, talking: p.talking })),

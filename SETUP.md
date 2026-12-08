@@ -88,8 +88,7 @@ Leave the **Site URL** alone. It stays `https://dadops.gg`.
 
 1. Open your radio address in Chrome or Edge.
 2. **Sign in with Discord** → **Get on net** → allow the microphone.
-3. You should see **On net** at the top, and Command, Recon, Air Support,
-   Logistics / Vehicles and
+3. You should see **On net** at the top, and Command, Recon, Support and
    All-call underneath.
 4. Open the same address on your phone or a second browser and sign in as
    yourself again. Join Command on both, hold the talk button on one, and

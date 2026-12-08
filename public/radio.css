@@ -223,3 +223,4 @@ button.sure{border-color:var(--red)!important;color:#ffb3ad!important}
 .nform label.opt{flex-direction:row;color:var(--soft)}
 body.kit .nform{background:#15150f;border-color:#3a3528}
 #duck-state.good{color:var(--olive-light)} #duck-state.bad{color:#ffb3ad}
+.ftgame{font:600 10px "IBM Plex Mono",monospace;letter-spacing:.1em;text-transform:uppercase;color:var(--olive-light);border:1px solid var(--olive);border-radius:3px;padding:0 4px;margin-right:2px}

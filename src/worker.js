@@ -42,15 +42,37 @@
 //   ear: -1 left, 0 both, 1 right (where it plays until someone changes it)
 export const NETS = {
   command: { name: "Command", short: "CMD", listen: "private", talk: "lead", joinable: true, ear: -1,
-             desc: "Fireteam leads (FTLs), the Squad Leader and Sergeants and up." },
+             desc: "Team leads (FTLs), the Squad Leader and Sergeants and up." },
   recon:   { name: "Recon", short: "RCN", listen: "private", talk: "private", joinable: true, ear: 1,
-             desc: "Scouts and snipers calling out what they see." },
-  air:     { name: "Air Support", short: "AIR", listen: "private", talk: "private", joinable: true, ear: 1,
-             desc: "Heli pilots and air support calls." },
-  logi:    { name: "Logistics / Vehicles", short: "LOG", listen: "private", talk: "private", joinable: true, ear: 1,
-             desc: "Drivers, supply runs and vehicle moves." },
+             desc: "Scouts, snipers and spotters calling out what they see." },
+  support: { name: "Support", short: "SUP", listen: "private", talk: "private", joinable: true, ear: 1,
+             desc: "Drivers, pilots, medics and supply runs: whatever the game has." },
   allcall: { name: "All-call", short: "ALL", listen: "member", talk: "allcall", joinable: false, ear: 0,
              desc: "Tonight's Squad Leader and S3 can talk to everyone. Plays a chirp first." },
+};
+// Ready-made sets for the Nets screen's "Load a set of nets". Loading one
+// replaces the nets (Command and All-call are in every set). "any" is the
+// starting set above.
+const COMMAND = NETS.command, ALLCALL = NETS.allcall;
+export const PRESETS = {
+  any: { name: "Any game", nets: NETS },
+  wardogs: { name: "WARDOGS", nets: {
+    command: COMMAND,
+    recon:   { name: "Recon", short: "RCN", listen: "private", talk: "private", joinable: true, ear: 1, desc: "Scouts and snipers calling out what they see." },
+    air:     { name: "Air Support", short: "AIR", listen: "private", talk: "private", joinable: true, ear: 1, desc: "Heli pilots and air support calls." },
+    logi:    { name: "Logistics / Vehicles", short: "LOG", listen: "private", talk: "private", joinable: true, ear: 1, desc: "Drivers, supply runs and vehicle moves." },
+    allcall: ALLCALL } },
+  grayzone: { name: "Gray Zone", nets: {
+    command: COMMAND,
+    recon:   { name: "Recon", short: "RCN", listen: "private", talk: "private", joinable: true, ear: 1, desc: "Scouts and snipers calling out contacts." },
+    lz:      { name: "LZ / Medevac", short: "LZ", listen: "private", talk: "private", joinable: true, ear: 1, desc: "Heli rides, landing zones and getting the wounded out." },
+    extract: { name: "Extract", short: "EXF", listen: "private", talk: "private", joinable: true, ear: 1, desc: "Who's heading out, where and when." },
+    allcall: ALLCALL } },
+  playtest: { name: "Studio playtest", nets: {
+    command: { ...COMMAND, desc: "The team running the playtest, and team leads." },
+    testers: { name: "Testers", short: "TST", listen: "member", talk: "private", joinable: true, ear: 1, desc: "Everyone playing the build. Say what you're seeing." },
+    bugs:    { name: "Bug Calls", short: "BUG", listen: "member", talk: "private", joinable: true, ear: 1, desc: "Hit a bug? Call it here: what, where, and what you did." },
+    allcall: ALLCALL } },
 };
 const LISTEN = ["member", "private"], TALK = ["private", "lead", "allcall", "s3"];
 const RESERVED = new Set(["direct", "cycle", "nets", "constructor", "prototype", "__proto__"]);
@@ -134,18 +156,20 @@ export async function whoIs(env, token, now = Date.now()) {
     } catch { netsBoss = false; }
   }
 
-  // Tonight's Squad Leader: leading an op that started up to 5 hours ago or
-  // starts within the next 2 hours.
-  let squadLeader = false, tonight = null;
+  // Tonight's ops, any game: started up to 5 hours ago or starting within
+  // the next 2 hours. Leading one makes you tonight's Squad Leader.
+  // (An op with no game is from before the Games list: the website counts
+  // those as its first game, WARDOGS.)
+  let squadLeader = false, tonight = null, ops = [];
   const from = new Date(now - 5 * 3600e3).toISOString(), to = new Date(now + 2 * 3600e3).toISOString();
-  const ores = await fetch(`${base}/rest/v1/ops?select=id,title,details,starts_at,lead_id&cancelled=eq.false&starts_at=gte.${from}&starts_at=lte.${to}&order=starts_at.asc`, { headers: h });
+  let ores = await fetch(`${base}/rest/v1/ops?select=id,title,details,starts_at,lead_id,game&cancelled=eq.false&starts_at=gte.${from}&starts_at=lte.${to}&order=starts_at.asc`, { headers: h });
+  if (!ores.ok) ores = await fetch(`${base}/rest/v1/ops?select=id,title,details,starts_at,lead_id&cancelled=eq.false&starts_at=gte.${from}&starts_at=lte.${to}&order=starts_at.asc`, { headers: h });
   if (ores.ok) {
-    const ops = await ores.json();
-    if (Array.isArray(ops) && ops.length) {
-      const mine = ops.find((o) => o.lead_id === user.id);
-      squadLeader = !!mine;
-      const o = mine || ops[0];
-      tonight = { title: o.title, details: o.details || "", startsAt: o.starts_at };
+    const rows = await ores.json();
+    if (Array.isArray(rows) && rows.length) {
+      ops = rows.slice(0, 6).map((o) => ({ game: o.game || "wardogs", title: o.title, details: o.details || "", startsAt: o.starts_at, mine: o.lead_id === user.id }));
+      squadLeader = ops.some((o) => o.mine);
+      tonight = ops.find((o) => o.mine) || ops[0];
     }
   }
 
@@ -154,7 +178,7 @@ export async function whoIs(env, token, now = Date.now()) {
   const discordId = String((ident && ident.identity_data && (ident.identity_data.provider_id || ident.identity_data.sub)) ||
     (user.user_metadata && (user.user_metadata.provider_id || user.user_metadata.sub)) || "");
 
-  return { id: user.id, callsign, rank, level, staff, squadLeader, netsBoss, tonight, discordId: /^\d{15,22}$/.test(discordId) ? discordId : null };
+  return { id: user.id, callsign, rank, level, staff, squadLeader, netsBoss, tonight, ops, discordId: /^\d{15,22}$/.test(discordId) ? discordId : null };
 }
 
 // A short tag for a voice channel: "Fireteam 2" -> "FT2", anything else -> its name.
@@ -274,8 +298,10 @@ export class Radio {
       this.saveNets(); this.applyNets();
       return { ok: true };
     }
-    if (msg.t === "nets:reset") {
-      this.netState = { list: structuredClone(NETS), order: Object.keys(NETS), oneOff: {} };
+    if (msg.t === "nets:reset" || msg.t === "nets:preset") {
+      const set = msg.t === "nets:reset" ? PRESETS.any : PRESETS[String(msg.preset || "")];
+      if (!set || !Object.hasOwn(PRESETS, String(msg.preset || "any"))) return { error: "That set of nets isn't there." };
+      this.netState = { list: structuredClone(set.nets), order: Object.keys(set.nets), oneOff: {} };
       this.saveNets(); this.applyNets();
       return { ok: true };
     }
@@ -304,6 +330,37 @@ export class Radio {
     if (this.ctx.getWebSockets().length) await this.ctx.storage.setAlarm(Date.now() + 15000);
   }
 
+  // ---------- the Games list (dadops.gg) ----------
+  // The games that are switched on, with each one's voice category and muster
+  // channel in Discord (fronts.discord). Public on dadops.gg, so the plain
+  // public key reads it. Looked at every 5 minutes; if it can't be reached,
+  // the last copy is kept.
+  async loadGames() {
+    if (this.games && Date.now() - (this.gamesAt || 0) < 5 * 60e3) return this.games;
+    this.gamesAt = Date.now();
+    try {
+      const base = String(this.env.SUPABASE_URL || "").replace(/\/+$/, "");
+      const r = await fetch(`${base}/rest/v1/fronts?select=key,label,position,discord&order=position.asc`,
+        { headers: { apikey: this.env.SUPABASE_KEY, Authorization: `Bearer ${this.env.SUPABASE_KEY}` } });
+      if (r.ok) {
+        const rows = await r.json();
+        const id = (v) => (/^\d{15,22}$/.test(String(v || "")) ? String(v) : null);
+        if (Array.isArray(rows)) this.games = rows.map((g) => ({ key: g.key, label: g.label,
+          voiceCat: id(g.discord && g.discord.voice_category), muster: id(g.discord && g.discord.muster) }));
+      }
+    } catch {}
+    return (this.games ||= []);
+  }
+  gameLabel(key) { const g = (this.games || []).find((x) => x.key === key); return g ? g.label : key; }
+  // The ops in someone's sign-in, with each game's name and muster channel.
+  opsView(ops) {
+    return (ops || []).map((o) => {
+      const g = (this.games || []).find((x) => x.key === o.game);
+      const muster = g && g.muster ? this.chanNames && this.chanNames.get(g.muster) : null;
+      return { ...o, gameLabel: this.gameLabel(o.game), muster: muster || null };
+    });
+  }
+
   // ---------- which Discord voice channel each person is in ----------
   discord(path) {
     const base = (this.env.DISCORD_API || "https://discord.com/api/v10").replace(/\/+$/, "");
@@ -320,6 +377,7 @@ export class Radio {
         this.guildId = (await r.json()).guild_id;
       }
       await this.loadChannels(false);
+      await this.loadGames();
     } catch { return; }
     let changed = false;
     for (let i = 0; i < people.length; i += 5) { // a few at a time to stay friendly with Discord
@@ -367,19 +425,31 @@ export class Radio {
   }
   saveSeats() { this.ctx.waitUntil(this.ctx.storage.put("seats", this.seatState)); }
   seatOf(userId) { const l = this.seats(); return Object.keys(l).find((ch) => l[ch].userId === userId) || null; }
-  // A team channel: any voice channel in The Rally Point's category (Horton's
-  // tonight's channels like "⚔️ Assault 1" or "🍺 FOB Crew 2", Alpha Squad...),
-  // except The Rally Point itself and the AFK channel; or anything named
-  // "Fireteam 2" / "FT2", wherever it is.
+  // A team channel, for any game: a voice channel in The Rally Point's
+  // category (Horton's tonight's channels like "⚔️ Assault 1" or "🍺 FOB Crew 2",
+  // Alpha Squad...) or in a game's own voice category from the Games list
+  // (like Gray Zone's), except the muster channels (The Rally Point, a game's
+  // muster) and the AFK channel; or anything named "Fireteam 2" / "FT2",
+  // wherever it is.
   isFireteam(ch) {
     ch = String(ch);
     const n = this.chanNames && this.chanNames.get(ch);
     if (!n) return false;
     const rally = String(this.env.DISCORD_RALLY_POINT_ID || "");
-    if (ch === rally || ch === this.afkId || /kids\s*woke|back\s*booth|\bafk\b/i.test(n)) return false;
+    const games = this.games || [];
+    if (ch === rally || ch === this.afkId || games.some((g) => g.muster === ch) || /kids\s*woke|back\s*booth|\bafk\b/i.test(n)) return false;
     if (/^FT\d+$/.test(voiceTag(n))) return true;
     const info = this.chanInfo && this.chanInfo.get(ch), home = this.chanInfo && this.chanInfo.get(rally);
-    return !!(info && home && home.parent && info.type === 2 && info.parent === home.parent);
+    if (!info || info.type !== 2 || !info.parent) return false;
+    if (home && home.parent && info.parent === home.parent) return true;
+    return games.some((g) => g.voiceCat && g.voiceCat === info.parent);
+  }
+  // Which game a team channel belongs to: the game whose voice category it's
+  // in, or none (the main channels, used by every game).
+  gameOfChannel(ch) {
+    const info = this.chanInfo && this.chanInfo.get(String(ch));
+    const g = info && info.parent ? (this.games || []).find((x) => x.voiceCat === info.parent) : null;
+    return g ? g.key : null;
   }
   canTalk(a, net) {
     if (a.can.talk.includes(net)) return true;
@@ -441,7 +511,8 @@ export class Radio {
       const name = (this.chanNames && this.chanNames.get(ch)) || "Fireteam";
       const seat = l[ch];
       const holder = seat ? ms.find(({ a }) => a.me.id === seat.userId) : null;
-      return { ch, name, tag: voiceTag(name), count: ms.filter(({ a }) => a.voice && a.voice.id === ch).length,
+      const game = this.gameOfChannel(ch);
+      return { ch, name, tag: voiceTag(name), game, gameLabel: game ? this.gameLabel(game) : null, count: ms.filter(({ a }) => a.voice && a.voice.id === ch).length,
         holder: seat ? { id: seat.userId, callsign: seat.callsign, conn: holder ? holder.a.conn : null, away: !!seat.awaySince } : null };
     });
   }
@@ -522,7 +593,7 @@ export class Radio {
     for (const id of people.keys()) listening.delete(id);
     const order = (p) => (p.role === "SL" ? 0 : /FTL$/.test(p.role || "") ? 1 : p.role === "S3" ? 2 : 3);
     const command = [...people.values()].sort((x, y) => order(x) - order(y) || String(x.role || "").localeCompare(String(y.role || ""), "en", { numeric: true }) || x.callsign.localeCompare(y.callsign));
-    const seats = this.seatsView().map((v) => ({ tag: v.tag, name: v.name, ftl: v.holder ? v.holder.callsign : null, away: !!(v.holder && v.holder.away), count: v.count }));
+    const seats = this.seatsView().map((v) => ({ tag: v.tag, name: v.name, game: v.game, ftl: v.holder ? v.holder.callsign : null, away: !!(v.holder && v.holder.away), count: v.count }));
     return { on_net: onNet.size, listening: listening.size, command, seats, people: this.peopleState(), calls: (this.calls || []).slice(0, 50) };
   }
   // For the S3's net log and Dad Net hours (140 on the website): everyone on
@@ -605,15 +676,17 @@ export class Radio {
     try {
       if (msg.t === "hello") {
         if (a.state !== "hello") return;
-        const me = await whoIs(this.env, msg.token);
+        const [me] = await Promise.all([whoIs(this.env, msg.token), this.loadGames()]);
         if (me.error) { reply({ t: "denied", reason: me.error, signIn: !!me.signIn }); try { ws.close(4003, "Not allowed"); } catch {} return; }
+        me.ops = this.opsView(me.ops);
+        me.tonight = me.ops.find((o) => o.mine) || me.ops[0] || null;
         const allNets = this.nets();
         const can = rights(me, allNets);
         const conn = crypto.randomUUID().slice(0, 8);
         // Everyone hears the always-on nets (All-call). The rest are opt-in.
         const nets = can.listen.filter((n) => !allNets[n].joinable);
         ws.serializeAttachment({ state: "on", me, can, conn, nets, talking: null });
-        reply({ t: "welcome", me: { ...me, discordId: undefined }, can, conn, nets: allNets, roster: this.roster(), seats: this.seatsView() });
+        reply({ t: "welcome", me: { ...me, discordId: undefined }, can, conn, nets: allNets, presets: Object.fromEntries(Object.entries(PRESETS).map(([k, p]) => [k, p.name])), roster: this.roster(), seats: this.seatsView() });
         this.pushRoster();
         this.ctx.waitUntil(this.voiceTick()); // look up their Discord channel straight away
         return;
@@ -658,7 +731,7 @@ export class Radio {
       if (msg.t === "talk") {
         if (a.direct) { this.endDirect(a); ws.serializeAttachment(a); }
         const net = msg.net || null;
-        if (net && (!this.canTalk(a, net) || !a.nets.includes(net))) return reply({ t: "error", reason: net === "command" ? "Take your fireteam's FTL seat to talk on Command." : "You can't talk on that net." });
+        if (net && (!this.canTalk(a, net) || !a.nets.includes(net))) return reply({ t: "error", reason: net === "command" ? "Take your team's FTL seat to talk on Command." : "You can't talk on that net." });
         if (net && (a.monitor || []).includes(net)) return reply({ t: "error", reason: "You're only monitoring that net." });
         if (net && !(a.sessionId && a.trackName)) return reply({ t: "error", reason: "Your mic isn't connected yet." });
         if ((a.talking || null) === net) return;
@@ -679,7 +752,7 @@ export class Radio {
         const boss = a.me.staff || a.me.squadLeader; // tonight's Squad Leader and S3 run the board
         if (msg.op === "claim") {
           if (a.me.level !== "private") return reply({ t: "error", reason: "FTL seats open at Private." });
-          if (!a.voice || a.voice.id !== ch || !this.isFireteam(ch)) return reply({ t: "error", reason: "Join that fireteam's Discord channel first." });
+          if (!a.voice || a.voice.id !== ch || !this.isFireteam(ch)) return reply({ t: "error", reason: "Join that team's Discord channel first." });
           if (l[ch] && l[ch].userId !== a.me.id) return reply({ t: "error", reason: `${l[ch].callsign} already has that seat.` });
           this.giveSeat(ch, ws, a, a.me.id);
         } else if (msg.op === "release") {
@@ -690,7 +763,7 @@ export class Radio {
           const t = this.members().find(({ a: b }) => b.conn === msg.conn);
           if (!t) return reply({ t: "error", reason: "They're not on Dad Net right now." });
           if (t.a.me.level !== "private") return reply({ t: "error", reason: "FTL seats open at Private." });
-          if (!this.isFireteam(ch)) return reply({ t: "error", reason: "That isn't a fireteam channel." });
+          if (!this.isFireteam(ch)) return reply({ t: "error", reason: "That isn't a team channel." });
           if (l[ch] && l[ch].userId !== t.a.me.id) this.dropSeat(ch);
           this.giveSeat(ch, t.ws, t.a, a.me.id);
         } else if (msg.op === "clear") {
