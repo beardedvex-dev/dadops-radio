@@ -26,19 +26,21 @@
     <!-- Tonight's op -->
     <section class="card op" aria-labelledby="h-op">
       <h2 id="h-op">TONIGHT'S OP</h2>
+      <span class="opgame" id="op-game" hidden></span>
       <div class="optitle" id="op-title">No op on right now</div>
       <p class="opdetails" id="op-details"></p>
       <div class="oprow">
         <div class="big"><span class="lbl" id="op-count-lbl">Next up</span><b id="op-count">--</b></div>
         <div class="big"><span class="lbl">Starts</span><b id="op-start">--</b></div>
       </div>
-      <p class="muted" id="op-note">Muster in The Rally Point 15 minutes early.</p>
+      <p class="muted" id="op-note">Muster 15 minutes early.</p>
+      <ul class="opmore" id="op-more" hidden aria-label="Other ops tonight"></ul>
     </section>
 
     <!-- Squad board -->
     <section class="card squad" aria-labelledby="h-squad">
-      <h2 id="h-squad">SQUAD BOARD</h2>
-      <div class="slline" id="sl-line">Squad Leader: <b>none on Dad Net</b></div>
+      <h2 id="h-squad">ON THE RADIO</h2>
+      <div class="slline" id="sl-line">Your channel: <b>none</b></div>
       <div id="teams"></div>
       <div id="others"></div>
     </section>

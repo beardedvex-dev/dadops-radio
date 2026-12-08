@@ -87,10 +87,10 @@ Each build needs a new version number. Claude bumps it in
 
 ## Setting it up
 
-- **Talk keys:** join a net, then click the small key box on that net's card
-  (it shows **B** for Command to start). It says **PRESS A KEY**. Press the
+- **Talk key:** one key for whichever channel you're in. Click the
+  **Talk key** box on the Your channel card (new installs start on **Mouse 5**). It says **PRESS A KEY**. Press the
   key or mouse button you want, e.g. **Mouse 5**. **Esc** cancels.
-  Pick keys the game and Discord don't already use.
+  Pick a key the game and Discord don't already use.
 - **Ears and volume:** same as the browser version.
 - **Overlay and Start with Windows:** the **Desktop app** box at the bottom,
   or right-click the tray icon.
@@ -106,8 +106,8 @@ Field PDA; the PDA now stays on the website, linked at the bottom of the board).
 
 - **Folded:** just the radio. Click the **BATTLE BOARD ▸** tab sticking out of
   the right edge to fold the board out.
-- **Unfolded:** radio + Battle Board: tonight's op and countdown, the squad
-  board (fireteams, FTLs, who's where), your comms, a stopwatch, a countdown
+- **Unfolded:** radio + Battle Board: tonight's op and countdown, who's in
+  which radio channel, your comms, a stopwatch, a countdown
   that beeps, and a notepad (saved on this PC). Click **◂ FOLD** on the hinge
   to fold it away.
 - **F9 anywhere, even in-game:** pops the whole kit up unfolded, on top of
@@ -173,11 +173,11 @@ updates on the way out.
 
 Quickest test on your own:
 1. Open the app on your PC and the browser version on your phone, both signed
-   in as you, and join Recon on both (Command needs an FTL seat or Sergeant+).
-2. Set Recon to Mouse 5 in the app.
-3. Start WARDOGS in borderless, hold Mouse 5 and talk: your phone plays it,
-   and the overlay shows **TX · RECON** while you hold it.
-4. Talk on your phone: the overlay shows you talking on **RCN**.
+   in as you, and join Alpha on both.
+2. Set your talk key to Mouse 5 in the app.
+3. Start your game in borderless, hold Mouse 5 and talk: your phone plays it,
+   and the overlay shows **TX · ALPHA** while you hold it.
+4. Talk on your phone: the overlay shows you talking on **A**.
 
 ## If something's off
 

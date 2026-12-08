@@ -223,3 +223,23 @@ button.sure{border-color:var(--red)!important;color:#ffb3ad!important}
 .nform label.opt{flex-direction:row;color:var(--soft)}
 body.kit .nform{background:#15150f;border-color:#3a3528}
 #duck-state.good{color:var(--olive-light)} #duck-state.bad{color:#ffb3ad}
+.ftgame{font:600 10px "IBM Plex Mono",monospace;letter-spacing:.1em;text-transform:uppercase;color:var(--olive-light);border:1px solid var(--olive);border-radius:3px;padding:0 4px;margin-right:2px}
+/* Channels (v0.8) */
+.chanlist{display:flex;flex-direction:column;gap:8px;padding:0 20px}
+body.kit .chanlist{padding:0}
+.chan{display:flex;align-items:center;gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:3px;padding:10px 12px}
+.chan.here{border-color:var(--olive);background:var(--panel2)}
+.chan.live{border-color:var(--tan)}
+.chan .grow{flex:1;min-width:0}
+.chan .ctag{font:800 15px "Big Shoulders Display",sans-serif;letter-spacing:.08em;color:var(--tan);min-width:44px}
+.chan .cname{font-weight:700}
+.chan .cwho{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chan .cwho b{color:var(--tan)}
+.gtag{font:600 10px "IBM Plex Mono",monospace;letter-spacing:.1em;text-transform:uppercase;color:var(--olive-light);border:1px solid var(--olive);border-radius:3px;padding:0 4px;margin-left:4px;white-space:nowrap}
+.gtag.made{color:var(--muted);border-color:var(--line2)}
+.mk{margin:12px 20px 0;max-width:none;width:auto}
+body.kit .mk{margin:10px 0 0}
+.mkrow{display:flex;gap:8px;flex-wrap:wrap}
+.mkrow input{flex:1;min-width:160px}
+.mkrow input,.mkrow select{background:var(--black);color:var(--cream);border:1px solid var(--line2);border-radius:3px;padding:8px;font:inherit}
+#mychan .key{margin-left:2px}

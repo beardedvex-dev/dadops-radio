@@ -1,7 +1,8 @@
 // Dad Net - the radio page (the browser version, and the radio inside the desktop app).
 // Signs in with the dadops.gg Discord login, connects to the net control
-// (/api/net) and the Cloudflare voice relay, and plays each net in the
-// ear and at the volume you pick. It also feeds the Battle Board (board.html).
+// (/api/net) and the Cloudflare voice relay. Dad Net is a second set of
+// comms next to Discord: you sit in one radio channel at a time and talk
+// with push-to-talk; it plays in the ear and at the volume you pick. It also feeds the Battle Board (board.html).
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm";
 
 const $ = (id) => document.getElementById(id);
@@ -10,30 +11,29 @@ const show = (v) => VIEWS.forEach((id) => ($(id).hidden = id !== v));
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 // ---------- settings kept in this browser ----------
+// "talk" is your radio channel (whichever you're in): one key, one volume, one ear.
 const DEFAULTS = {
-  command: { key: { code: "KeyB" }, pan: -1, vol: 70 },
-  recon: { key: { code: "KeyH" }, pan: 1, vol: 60 },
-  air: { key: { code: "KeyN" }, pan: 1, vol: 60 },
-  logi: { key: { code: "KeyJ" }, pan: 1, vol: 60 },
-  allcall: { key: { code: "KeyM" }, pan: 0, vol: 85 },
+  talk: { key: { code: "KeyB" }, pan: 0, vol: 75 },
   // The direct line: one key to talk to the person you picked (or reply), one to step through people.
   direct: { key: { code: "KeyK" }, pan: 0, vol: 85 },
   cycle: { key: { code: "KeyL" } },
 };
-const FALLBACK = { key: null, pan: 1, vol: 60 }; // for a net added later
-// In the desktop app, keys work everywhere (even while typing), so start on mouse buttons
-// nobody types with: Mouse 5 = Command, Mouse 4 = All-call. The other nets start unset.
-if (window.dadopsDesktop) {
-  DEFAULTS.command.key = { button: 4 }; DEFAULTS.allcall.key = { button: 3 };
-  DEFAULTS.recon.key = null; DEFAULTS.air.key = null; DEFAULTS.logi.key = null;
-  DEFAULTS.direct.key = null; DEFAULTS.cycle.key = null;
-}
+const FALLBACK = { key: null, pan: 0, vol: 75 };
+// In the desktop app, keys work everywhere (even while typing), so start on a mouse
+// button nobody types with: Mouse 5 = talk. The direct line starts unset.
+if (window.dadopsDesktop) { DEFAULTS.talk.key = { button: 4 }; DEFAULTS.direct.key = null; DEFAULTS.cycle.key = null; }
 let settings = structuredClone(DEFAULTS);
-try { const s = JSON.parse(localStorage.getItem("dadops-radio") || "null"); if (s) for (const k of Object.keys(s)) settings[k] = { ...(DEFAULTS[k] || FALLBACK), ...(s[k] || {}) }; } catch {}
-// One key per net: if two nets ended up with the same key, the later one loses it.
+try {
+  const s = JSON.parse(localStorage.getItem("dadops-radio") || "null");
+  if (s) {
+    // Before channels (v0.8) every net had its own key: keep Command's as the talk key.
+    if (!s.talk && s.command) s.talk = { ...s.command, pan: 0 };
+    for (const k of Object.keys(DEFAULTS)) if (s[k]) settings[k] = { ...DEFAULTS[k], ...s[k] };
+  }
+} catch {}
+// One job per key: if two ended up with the same key, the later one loses it.
 { const seen = new Set(); for (const k of Object.keys(settings)) { const id = JSON.stringify(settings[k].key); if (settings[k].key && seen.has(id)) settings[k].key = null; seen.add(id); } }
-// A net added on the Nets screen starts in the ear it was set up with.
-const S = (net) => (settings[net] ||= { ...FALLBACK, pan: R.nets && R.nets[net] && [-1, 0, 1].includes(R.nets[net].ear) ? R.nets[net].ear : FALLBACK.pan });
+const S = (k) => (settings[k] ||= { ...FALLBACK });
 const save = () => { try { localStorage.setItem("dadops-radio", JSON.stringify(settings)); } catch {} };
 const keyLabel = (k) => {
   if (!k) return "None";
@@ -70,11 +70,11 @@ const RANKS = { recruit: "Recruit", pvt: "Private", pfc: "Private First Class", 
 // ---------- state ----------
 const R = {
   cfg: null, sb: null, token: null,
-  ws: null, me: null, can: null, conn: null, nets: {}, roster: [], waiting: new Map(), seq: 0,
+  ws: null, me: null, conn: null, nets: {}, games: [], roster: [], waiting: new Map(), seq: 0,
   ctx: null, pc: null, mic: null, micTrack: null, chain: Promise.resolve(),
   pipes: new Map(), // conn -> { gain, pan, el, analyser }
   midToConn: new Map(), pulled: new Set(),
-  tx: null, capture: null, cards: {}, retry: 0, stopping: false, seats: [], off: false,
+  tx: null, capture: null, retry: 0, stopping: false, off: false,
   directPick: null, lastCaller: null, incoming: new Map(), // the direct line
 };
 window.__radio = R; // handy when testing from the browser console
@@ -144,8 +144,8 @@ async function connect() {
   }
   R.refreshed = false;
   if (w.t !== "welcome") throw new Error(w.reason || "Couldn't get on net.");
-  R.me = w.me; R.can = w.can; R.conn = w.conn; R.nets = w.nets; R.roster = w.roster; R.seats = w.seats || [];
-  buildNets();
+  // R.nets: the radio channels ({ key: { name, short, desc, game, temp, by, closesAt } }).
+  R.me = w.me; R.conn = w.conn; R.nets = w.channels || {}; R.games = w.games || []; R.roster = w.roster;
   show("v-net");
   setStatus("Connecting voice", "");
   await startVoice();
@@ -158,23 +158,17 @@ async function connect() {
 function onMessage(m) {
   if (m.re && R.waiting.has(m.re)) { const w = R.waiting.get(m.re); R.waiting.delete(m.re); return w.ok(m); }
   if (m.t === "error" && !m.re) { R.lastTalkErr = m.reason; showLastKey(); if (R.tx) { R.tx = null; if (R.micTrack) R.micTrack.enabled = false; render(); } flash(m.reason); return; }
-  if (m.t === "roster") { R.roster = m.members; if (m.seats) R.seats = m.seats; render(); pullAll(); }
-  else if (m.t === "nets") { // the Nets screen changed something
-    R.nets = m.nets; R.can = m.can;
+  if (m.t === "roster") { R.roster = m.members; render(); pullAll(); }
+  else if (m.t === "channels") { // a channel made, closed or renamed
+    R.nets = m.channels || {}; if (m.games) R.games = m.games;
     const me = myEntry();
-    if (me && m.mine) { me.nets = m.mine.nets; me.monitor = m.mine.monitor; }
+    if (me && me.channel && !R.nets[me.channel]) me.channel = null;
     if (R.tx && R.tx !== "direct" && !canTalkHere(R.tx)) stopTalk(true);
-    buildNets(); render(); netsScreen();
+    render(); netsScreen();
   }
   else if (m.t === "direct") { // someone's talking to you on the direct line (or stopped)
     if (m.on) { R.incoming.set(m.from, m.callsign); R.lastCaller = m.from; chirp(1750, 0.06); squelchOpen(); }
     else if (R.incoming.delete(m.from)) squelchClose();
-    render();
-  }
-  else if (m.t === "mine") { // the switchboard moved us (an FTL seat taken or lost)
-    const me = myEntry();
-    if (me) { me.nets = m.nets || []; me.monitor = m.monitor || []; }
-    if (R.tx && !canTalkHere(R.tx)) stopTalk(true);
     render();
   }
   else if (m.t === "talking") {
@@ -182,8 +176,9 @@ function onMessage(m) {
     const was = p ? p.talking : null;
     if (p) p.talking = m.net;
     if (m.conn !== R.conn) {
-      if (m.net && myNets().includes(m.net)) { chirp(m.net === "allcall" ? 880 : 1320); if (was !== m.net) squelchOpen(); }
-      if (was && was !== m.net && myNets().includes(was)) squelchClose(); // they let go (or switched nets)
+      const mine = myChannel();
+      if (m.net && m.net === mine) { chirp(1320); if (was !== m.net) squelchOpen(); }
+      if (was && was !== m.net && was === mine) squelchClose(); // they let go
     }
     render();
   }
@@ -366,7 +361,7 @@ async function startVoice() {
   const s = await ask({ t: "session" });
   if (s.t !== "session") throw new Error(s.reason || "No voice session.");
 
-  if (R.can.talk.length) {
+  {
     await openMic().catch(() => { throw new Error("The radio needs your microphone. Allow it in the address bar and try again."); });
     meter(R.micGain);
     micSetup();
@@ -377,8 +372,6 @@ async function startVoice() {
       if (r.t !== "published") throw new Error(r.reason || "Couldn't connect your mic.");
       await R.pc.setRemoteDescription({ type: "answer", sdp: r.sdp });
     });
-  } else {
-    meter(null);
   }
   pullAll();
 }
@@ -496,9 +489,9 @@ function squelchClose() {
   if (sound.tail) staticBurst(0.22, 0.28, at);
 }
 
-// Who you hear: only people talking on a net you're on, in that net's ear and volume.
+// Who you hear: only people talking in your channel (and anyone calling you direct).
 function mix() {
-  const mine = myNets();
+  const mine = myChannel();
   let heard = false;
   for (const [conn, p] of R.pipes) {
     const who = R.roster.find((x) => x.conn === conn);
@@ -509,10 +502,9 @@ function mix() {
       heard = true;
       continue;
     }
-    const net = who && who.talking;
-    const on = net && mine.includes(net);
-    p.gain.gain.setTargetAtTime(on ? S(net).vol / 100 : 0, t, 0.015);
-    if (on) { p.pan.pan.setTargetAtTime(S(net).pan, t, 0.01); heard = true; }
+    const on = !!(who && who.talking && who.talking === mine);
+    p.gain.gain.setTargetAtTime(on ? S("talk").vol / 100 : 0, t, 0.015);
+    if (on) { p.pan.pan.setTargetAtTime(S("talk").pan, t, 0.01); heard = true; }
   }
   // Static under the voice, only while there's a voice to hear.
   const hiss = heard && sound.preset !== "off" ? (sound.hiss / 100) * HISS_MAX : 0;
@@ -525,27 +517,21 @@ let ducked = false;
 function duckDiscord() {
   if (!DESK || !DESK.duck) return;
   const mode = deskPrefs.duckMode || "others";
-  const mine = myNets();
-  const others = R.incoming.size > 0 || R.roster.some((p) => p.conn !== R.conn && p.talking && mine.includes(p.talking));
+  const mine = myChannel();
+  const others = R.incoming.size > 0 || R.roster.some((p) => p.conn !== R.conn && p.talking && p.talking === mine);
   const want = mode !== "off" && (others || (mode === "anyone" && !!R.tx));
   if (want !== ducked) { ducked = want; DESK.duck(want); }
 }
 
-function myNets() { const me = R.roster.find((x) => x.conn === R.conn); return me ? me.nets : []; }
-function myMonitor() { const me = R.roster.find((x) => x.conn === R.conn); return (me && me.monitor) || []; }
 function myEntry() { return R.roster.find((x) => x.conn === R.conn); }
-// Can I talk on this net at all? Command also opens to whoever holds a fireteam's FTL seat.
-function canTalkNet(n) {
-  if (!R.can) return false;
-  if (n === "direct" || n === "cycle") return !!(R.me && R.me.level === "private"); // the direct line opens at Private
-  if (R.can.talk.includes(n)) return true;
-  const me = myEntry();
-  return !!(R.nets[n] && R.nets[n].talk === "lead" && me && me.ftl); // an FTL seat opens the leads' nets
-}
-const canTalkHere = (n) => canTalkNet(n) && myNets().includes(n) && !myMonitor().includes(n);
+function myChannel() { const me = myEntry(); return (me && me.channel && R.nets[me.channel]) ? me.channel : null; }
+// Everyone on Dad Net is Private and up, so everyone can talk in their channel and use the direct line.
+function canTalkNet(n) { return !!R.me && (n === "direct" || n === "cycle" || n === "talk" || !!R.nets[n]); }
+const canTalkHere = (n) => !!n && n === myChannel();
 
-// A short "who is this" label: "FT2 FTL", "SL", or their Discord channel tag.
-function roleTag(p) { return p.ftl ? `${p.ftl} FTL` : p.squadLeader ? "SL" : p.voice ? p.voice.tag : ""; }
+// A short "who is this" label: the game they're on, or their Discord channel tag.
+const gameName = (k) => ((R.games || []).find((g) => g.key === k) || {}).label || k;
+function roleTag(p) { return p.voice ? p.voice.tag : p.game ? gameName(p.game) : ""; }
 const withTag = (p) => p.callsign + (roleTag(p) ? ` · ${roleTag(p)}` : "");
 
 // ---------- the direct line ----------
@@ -563,11 +549,11 @@ function startDirect() {
   chirp(1800, 0.05);
   render();
 }
-// The cycle key: the next person, people on your nets first.
+// The cycle key: the next person, people in your channel first.
 function cycleDirect() {
-  const mine = myNets();
+  const mine = myChannel();
   const list = R.roster.filter((p) => p.conn !== R.conn)
-    .sort((a, b) => Number(!a.nets.some((n) => mine.includes(n))) - Number(!b.nets.some((n) => mine.includes(n))) || a.callsign.localeCompare(b.callsign));
+    .sort((a, b) => Number(!mine || a.channel !== mine) - Number(!mine || b.channel !== mine) || a.callsign.localeCompare(b.callsign));
   if (!list.length) { flash("Nobody else is on Dad Net."); return; }
   const i = list.findIndex((p) => p.conn === R.directPick);
   pickDirect(list[(i + 1) % list.length].conn, true);
@@ -580,14 +566,17 @@ function pickDirect(conn, quiet) {
 }
 
 // ---------- talking ----------
+// "talk" = your channel, whichever you're in.
 function startTalk(net) {
   if (net === "cycle") return cycleDirect();
   if (net === "direct") return startDirect();
-  if (R.tx || !R.micTrack || !canTalkNet(net) || !myNets().includes(net) || myMonitor().includes(net)) return;
+  if (net === "talk") net = myChannel();
+  if (!net) { flash("Join a channel first, then hold your talk key."); return; }
+  if (R.tx || !R.micTrack || !canTalkHere(net)) return;
   R.tx = net;
   R.micTrack.enabled = true;
   tell({ t: "talk", net });
-  chirp(net === "allcall" ? 990 : 1500, 0.05);
+  chirp(1500, 0.05);
   render();
 }
 function stopTalk(now) {
@@ -596,12 +585,14 @@ function stopTalk(now) {
   R.tx = null;
   const done = () => { if (!R.tx && R.micTrack) R.micTrack.enabled = false; tell({ t: "talk", net: null }); };
   now ? done() : setTimeout(done, 150); // a short tail so the last word isn't cut off
-  chirp(net === "allcall" ? 660 : net === "direct" ? 1300 : 1000, 0.05);
+  chirp(net === "direct" ? 1300 : 1000, 0.05);
   render();
 }
+// Is this key release the end of what you're saying?
+const releases = (n) => !!R.tx && (n === "talk" ? R.tx !== "direct" : R.tx === n);
 
 function matches(k, e) { return k && ((k.code && e.code === k.code) || (k.button != null && e.button === k.button)); }
-function netForInput(e) { return Object.keys(settings).find((n) => matches(settings[n].key, e)); }
+function netForInput(e) { return Object.keys(DEFAULTS).find((n) => matches(S(n).key, e)); }
 const typing = () => /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) && document.activeElement.type !== "range";
 
 window.addEventListener("keydown", (e) => {
@@ -617,7 +608,7 @@ window.addEventListener("keydown", (e) => {
   const n = netForInput(e);
   if (n && canTalkNet(n)) { e.preventDefault(); startTalk(n); }
 });
-window.addEventListener("keyup", (e) => { const n = netForInput(e); if (n && R.tx === n) stopTalk(); });
+window.addEventListener("keyup", (e) => { const n = netForInput(e); if (n && releases(n)) stopTalk(); });
 window.addEventListener("mousedown", (e) => {
   if (DESK) {
     if (e.button === 3 || e.button === 4) e.preventDefault();
@@ -632,7 +623,7 @@ window.addEventListener("mousedown", (e) => {
   const n = netForInput(e);
   if (n && canTalkNet(n)) { e.preventDefault(); startTalk(n); }
 });
-window.addEventListener("mouseup", (e) => { if (e.button === 3 || e.button === 4) e.preventDefault(); const n = netForInput(e); if (n && R.tx === n) stopTalk(); });
+window.addEventListener("mouseup", (e) => { if (e.button === 3 || e.button === 4) e.preventDefault(); const n = netForInput(e); if (n && releases(n)) stopTalk(); });
 window.addEventListener("contextmenu", (e) => { if (R.capture) e.preventDefault(); });
 window.addEventListener("blur", () => { if (!DESK) stopTalk(); });
 // In the app, if a key's release only came through this window and focus moved to the game,
@@ -651,18 +642,18 @@ function onDesktopInput(ev) {
     return;
   }
   const n = netForInput(ev);
-  if (!n || !R.can) return;
+  if (!n || !R.me) return;
   // The same press that just set a key also arrives here a moment later: don't talk on it.
   if (ev.type === "down" && Date.now() - (R.capturedAt || 0) < 500) return;
   if (ev.type === "down") { if (canTalkNet(n)) startTalk(n); }
-  else if (R.tx === n) stopTalk();
+  else if (releases(n)) stopTalk();
 }
 let deskPrefs = {};
 function desktopSetup() {
   document.body.classList.add("desktop");
   if (DESK.kit) { document.body.classList.add("kit"); document.documentElement.classList.add("kit"); } // v0.4+ app: the field kit look
   if (DESK.kit && !DESK.overlayCmd) $("board-open").hidden = true; // older apps: use the fold-out tab
-  $("notice-text").innerHTML = "<b>Desktop app.</b> Your talk keys work while the game is in front. Click a key box on a net to change it (Mouse 4/5 work too).";
+  $("notice-text").innerHTML = "<b>Desktop app.</b> Your talk keys work while the game is in front. Click the talk key box to change it (Mouse 4/5 work too).";
   DESK.onInput(onDesktopInput);
   const apply = (p) => {
     if (!p) return;
@@ -690,7 +681,7 @@ function desktopSetup() {
       $("pda-key").classList.toggle("wait", !!p.capturingPda);
       // The PDA key can't also be a talk key: the app keeps it for the PDA.
       let cleared = false;
-      for (const n of Object.keys(settings)) if (p.pdaKey && JSON.stringify(settings[n].key) === JSON.stringify(p.pdaKey)) { settings[n].key = null; cleared = true; }
+      for (const n of Object.keys(DEFAULTS)) if (p.pdaKey && JSON.stringify(settings[n].key) === JSON.stringify(p.pdaKey)) { settings[n].key = null; cleared = true; }
       if (cleared) { save(); render(); }
     }
     if (p.update) $("update-text").textContent = `Update ready (v${p.update}).`;
@@ -750,18 +741,16 @@ function showLastKey() {
   if (!R.lastIn) { el.textContent = "Last key from the in-game listener: none yet"; return; }
   const { ev } = R.lastIn, n = netForInput(ev);
   el.textContent = `Last key from the in-game listener: ${keyLabel(ev.code ? { code: ev.code } : { button: ev.button })} (${ev.type})` +
-    (n ? ` → ${R.nets[n] ? R.nets[n].name : n}` : " → not a talk key") + (R.lastTalkErr ? ` · ${R.lastTalkErr}` : "");
+    (n ? ` → ${n === "talk" ? (myChannel() ? R.nets[myChannel()].name : "talk (no channel joined)") : n === "direct" ? "direct line" : "next person"}` : " → not a talk key") + (R.lastTalkErr ? ` · ${R.lastTalkErr}` : "");
 }
 function pushOverlay() {
   if (!DESK || !R.me) return;
-  const mine = myNets();
+  const ch = myChannel();
   const status = $("status-text").textContent;
+  const t = ch && R.roster.find((p) => p.talking === ch && p.conn !== R.conn);
   DESK.overlay({
     on: true, status,
-    nets: Object.keys(R.nets).filter((n) => mine.includes(n)).map((n) => {
-      const t = R.roster.find((p) => p.talking === n && p.conn !== R.conn);
-      return { key: n, short: R.nets[n].short, name: R.nets[n].name, talker: t ? withTag(t) : null, you: R.tx === n, alert: !R.nets[n].joinable };
-    }).concat(
+    nets: (ch ? [{ key: ch, short: R.nets[ch].short, name: R.nets[ch].name, talker: t ? withTag(t) : null, you: R.tx === ch, alert: false }] : []).concat(
       // The direct line: you talking to someone, and anyone talking to you.
       R.tx === "direct" ? [{ key: "direct", short: "DM", name: `Direct · ${nameOf(R.txTo)}`, talker: null, you: true, alert: false }] : [],
       [...R.incoming.values()].map((c) => ({ key: "direct", short: "DM", name: "Direct", talker: `${c} (direct)`, you: false, alert: false }))),
@@ -771,7 +760,7 @@ function pushOverlay() {
 
 function setKey(net, key) {
   if (!R.capture || R.capture !== net) return; // already set by the other path
-  for (const n of Object.keys(settings)) if (n !== net && JSON.stringify(settings[n].key) === JSON.stringify(key)) settings[n].key = null;
+  for (const n of Object.keys(DEFAULTS)) if (n !== net && JSON.stringify(S(n).key) === JSON.stringify(key)) S(n).key = null;
   S(net).key = key; save(); endCapture();
 }
 function endCapture() { R.capture = null; R.capturedAt = Date.now(); render(); }
@@ -823,137 +812,112 @@ function setStatus(text, cls) {
   pushOverlay();
 }
 
-function buildNets() {
-  const box = $("nets");
-  box.innerHTML = "";
-  R.cards = {};
-  for (const [key, net] of Object.entries(R.nets)) {
-    if (!R.can.listen.includes(key) && !net.joinable) continue;
-    const el = document.createElement("div");
-    el.className = `net ${key}`;
-    el.innerHTML = `
-      <div class="net-top">
-        <span class="net-name">${esc(net.name.toUpperCase())}</span>
-        ${net.joinable ? "" : '<span class="tag">ALWAYS ON</span>'}
-        <span class="count" data-r="count"></span>
-        <span class="grow"></span>
-        <span data-r="keybox"></span>
-        <button class="more" data-r="more" aria-expanded="false" aria-label="${esc(net.name)}: show who's on and the ear/volume controls">▾</button>
-      </div>
-      <p class="desc" data-r="desc"></p>
-      <div class="speaking" data-r="speaking" hidden></div>
-      <div class="people" data-r="people"></div>
-      <div class="controls" data-r="controls">
-        ${net.joinable ? `<div class="seg" role="group" aria-label="${esc(net.name)} talk or monitor" data-r="mode">
-          <button data-mode="talk">Talk</button><button data-mode="monitor">Monitor</button>
-        </div>` : ""}
-        <div class="seg" role="group" aria-label="${esc(net.name)} ear">
-          <button data-pan="-1">Left</button><button data-pan="0">Both</button><button data-pan="1">Right</button>
-        </div>
-        <label class="vol">Vol <input type="range" min="0" max="100" aria-label="${esc(net.name)} volume" data-r="vol"></label>
-        ${net.joinable ? '<button class="ghost small" data-r="leave">Leave</button>' : ""}
-      </div>
-      <button class="ptt" data-r="ptt" hidden></button>
-      <div class="joinrow" data-r="joinrow" hidden>
-        <button class="join" data-r="join">Join net</button>
-        <button class="ghost small" data-r="monitor" title="Listen to this net without talking on it">Monitor only</button>
-      </div>`;
-    const q = (r) => el.querySelector(`[data-r="${r}"]`);
-    el.querySelectorAll("[data-pan]").forEach((b) => (b.onclick = () => { S(key).pan = +b.dataset.pan; save(); render(); mix(); }));
-    q("vol").value = S(key).vol;
-    q("vol").oninput = (e) => { S(key).vol = +e.target.value; save(); mix(); };
-    // Use our own nets from the answer straight away, so a talk key works the moment you join.
-    const setMine = (r) => { const me = R.roster.find((x) => x.conn === R.conn); if (me && r.nets) { me.nets = r.nets; me.monitor = r.monitor || []; render(); } };
-    const joinAs = (mode) => { if (mode === "monitor" && R.tx === key) stopTalk(true); return ask({ t: "join", net: key, mode }).then((r) => { if (r.t === "error") alertIn(el, r.reason); else setMine(r); }).catch(() => {}); };
-    if (q("leave")) q("leave").onclick = () => { if (R.tx === key) stopTalk(true); ask({ t: "leave", net: key }).then(setMine).catch(() => {}); };
-    q("join").onclick = () => joinAs("talk");
-    q("monitor").onclick = () => joinAs("monitor");
-    el.querySelectorAll("[data-mode]").forEach((b) => (b.onclick = () => joinAs(b.dataset.mode)));
-    q("more").onclick = () => { const open = !el.classList.contains("open"); el.classList.toggle("open", open); q("more").setAttribute("aria-expanded", String(open)); };
-    const ptt = q("ptt");
-    ptt.onpointerdown = (e) => { e.preventDefault(); ptt.setPointerCapture(e.pointerId); startTalk(key); };
-    ptt.onpointerup = ptt.onpointercancel = () => { if (R.tx === key) stopTalk(); };
-    ptt.onkeydown = (e) => { if ((e.key === " " || e.key === "Enter") && !e.repeat) { e.preventDefault(); startTalk(key); } };
-    ptt.onkeyup = (e) => { if (e.key === " " || e.key === "Enter") stopTalk(); };
-    box.appendChild(el);
-    R.cards[key] = { el, q };
-  }
+// ---------- your channel and the channel list ----------
+// The "Your channel" card's controls are built once (index.html); render() fills them in.
+document.querySelectorAll("#mychan [data-pan]").forEach((b) => (b.onclick = () => { S("talk").pan = +b.dataset.pan; save(); render(); mix(); }));
+$("mc-vol").value = S("talk").vol;
+$("mc-vol").oninput = (e) => { S("talk").vol = +e.target.value; save(); mix(); };
+$("mc-key").onclick = (e) => { e.stopPropagation(); R.capture = R.capture === "talk" ? null : "talk"; render(); };
+$("mc-leave").onclick = () => leaveChannel();
+{
+  const ptt = $("mc-ptt");
+  ptt.onpointerdown = (e) => { e.preventDefault(); ptt.setPointerCapture(e.pointerId); startTalk("talk"); };
+  ptt.onpointerup = ptt.onpointercancel = () => { if (releases("talk")) stopTalk(); };
+  ptt.onkeydown = (e) => { if ((e.key === " " || e.key === "Enter") && !e.repeat) { e.preventDefault(); startTalk("talk"); } };
+  ptt.onkeyup = (e) => { if (e.key === " " || e.key === "Enter") stopTalk(); };
 }
-
-function alertIn(el, text) { const d = el.querySelector('[data-r="desc"]'); d.textContent = text; }
-
-const LEAD_ONLY = "Listen only. Take your fireteam's FTL seat to talk here. Sergeants and up can talk without one.";
+// Use the answer straight away, so the talk key works the moment you join.
+const setMine = (r) => { const me = myEntry(); if (me && r && r.t !== "error") { me.channel = r.channel || null; render(); } };
+async function joinChannel(ch) {
+  if (R.tx && R.tx !== "direct") stopTalk(true);
+  try { const r = await ask({ t: "join", ch }); if (r.t === "error") flash(r.reason); else { setMine(r); chirp(1200, 0.04); } } catch (e) { flash(e.message); }
+}
+async function leaveChannel() {
+  if (R.tx && R.tx !== "direct") stopTalk(true);
+  try { setMine(await ask({ t: "leave" })); } catch {}
+}
+$("nets").addEventListener("click", (e) => { const b = e.target.closest("[data-join]"); if (b) joinChannel(b.dataset.join); });
+$("mk").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const name = $("mk-name").value, game = $("mk-game").value;
+  $("mk-err").textContent = "";
+  if (R.tx && R.tx !== "direct") stopTalk(true);
+  try {
+    const r = await ask({ t: "chan:new", name, game });
+    if (r.t === "error") { $("mk-err").textContent = r.reason; return; }
+    $("mk-name").value = ""; setMine(r); chirp(1200, 0.04);
+  } catch (err) { $("mk-err").textContent = err.message; }
+});
+// The games a channel is for: the one it was made for, else whatever its people are playing.
+function chanGames(key) {
+  const c = R.nets[key];
+  if (c && c.game) return [c.game];
+  return [...new Set(R.roster.filter((p) => p.channel === key && p.game).map((p) => p.game))];
+}
+const mmss = (ms) => { const t = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
+function renderChannels() {
+  const box = $("nets"), mine = myChannel();
+  box.innerHTML = Object.entries(R.nets).map(([k, c]) => {
+    const ppl = R.roster.filter((p) => p.channel === k);
+    const talker = ppl.find((p) => p.talking === k);
+    const games = chanGames(k).map((g) => `<span class="gtag">${esc(gameName(g))}</span>`).join("");
+    const made = c.temp ? `<span class="gtag made">${ppl.length || !c.closesAt ? `made by ${esc(c.by || "someone")}` : `closes in ${mmss(c.closesAt - Date.now())}`}</span>` : "";
+    const who = ppl.length ? ppl.map((p) => (p.talking === k ? `<b>${esc(p.callsign)}</b>` : esc(p.callsign))).join(", ") : esc(c.desc || "Nobody here yet.");
+    return `<div class="chan${k === mine ? " here" : ""}${talker ? " live" : ""}"><span class="ctag">${esc(c.short)}</span>` +
+      `<div class="grow"><div><span class="cname">${esc(c.name)}</span>${games}${made}</div><div class="cwho">${ppl.length ? `${ppl.length} · ` : ""}${who}</div></div>` +
+      (k === mine ? '<span class="tag">YOU\'RE HERE</span>' : `<button class="join" data-join="${esc(k)}">Join</button>`) + "</div>";
+  }).join("") || '<p class="muted">No channels yet.</p>';
+  // The game list for "Make a channel" (kept as picked).
+  const sel = $("mk-game"), want = sel.value;
+  const opts = `<option value="">Any game</option>` + (R.games || []).map((g) => `<option value="${esc(g.key)}">${esc(g.label)}</option>`).join("");
+  if (sel.dataset.opts !== opts) { sel.innerHTML = opts; sel.dataset.opts = opts; sel.value = want; }
+}
+// Made channels count down to closing while they're empty.
+setInterval(() => { if (R.me && !R.off && Object.values(R.nets).some((c) => c.temp && c.closesAt)) renderChannels(); }, 1000);
 
 function render() {
   if (!R.me || R.off) return;
   const me = R.me;
-  $("tonight").textContent = me.tonight ? me.tonight.title : "No op on right now";
-  const rank = RANKS[me.rank] || (me.level === "private" ? "Private +" : "Recruit");
-  const role = [rank, me.staff ? "S3" : null, me.squadLeader ? "Squad Leader tonight" : null].filter(Boolean).join(" · ");
-  const mine0 = R.roster.find((x) => x.conn === R.conn);
+  $("tonight").textContent = me.tonight ? `${me.tonight.gameLabel ? me.tonight.gameLabel + ": " : ""}${me.tonight.title}` : "No op on right now";
+  const rank = RANKS[me.rank] || "Private +";
+  const lead = (me.ops || []).find((o) => o.mine);
+  const role = [rank, me.staff ? "S3" : null, lead ? `leading ${lead.gameLabel || "tonight"}'s op` : null].filter(Boolean).join(" · ");
+  const mine0 = myEntry();
   const myVoice = mine0 && mine0.voice;
   $("whoami").textContent = `Signed in as ${me.callsign} (${role})` + (myVoice ? ` · Discord: ${myVoice.name}` : "");
   $("nets-open").hidden = !me.netsBoss;
   $("kit-discord").textContent = myVoice ? `Discord: ${myVoice.name}` : "";
-  const mine = myNets();
 
-  for (const [key, { el, q }] of Object.entries(R.cards)) {
-    const net = R.nets[key];
-    const joined = mine.includes(key);
-    const canListen = R.can.listen.includes(key), canTalk = canTalkNet(key);
-    const monitoring = joined && myMonitor().includes(key), talkHere = canTalk && joined && !monitoring;
-    const on = R.roster.filter((p) => p.nets.includes(key));
-    const talker = on.find((p) => p.talking === key);
-    el.classList.toggle("joined", joined);
-    el.classList.toggle("locked", !canListen);
-    el.classList.toggle("live", !!talker && joined);
-
-    q("count").textContent = `${on.length} on net`;
-    const keybox = q("keybox");
-    if (talkHere) {
-      const waiting = R.capture === key;
-      keybox.innerHTML = `<button class="key ${waiting ? "wait" : ""}" title="Change this net's talk key">${waiting ? "PRESS A KEY" : esc(keyLabel(S(key).key))}</button>`;
-      keybox.firstChild.onclick = (e) => { e.stopPropagation(); R.capture = R.capture === key ? null : key; render(); };
-    } else keybox.innerHTML = monitoring ? '<span class="tag">MONITORING</span>' : canListen && !canTalk && joined ? '<span class="count">Listen only</span>' : "";
-
-    const desc = q("desc");
-    if (!canListen) desc.textContent = `${net.name} opens at Private.`;
-    else if (!joined) desc.textContent = net.desc || "";
-    else if (monitoring && !canTalk) desc.textContent = key === "command" ? LEAD_ONLY : "Listen only on this net.";
-    else if (monitoring) desc.textContent = "Monitoring: you hear this net but can't talk on it. Switch to Talk to speak up.";
-    else if (!canTalk && key === "command") desc.textContent = LEAD_ONLY;
-    else if (!net.joinable) desc.textContent = canTalk ? "You can talk to everyone on the radio. Use it sparingly." : (net.desc || "");
-    else desc.textContent = "";
-
-    const sp = q("speaking");
-    if (talker && joined) {
-      sp.hidden = false;
-      sp.innerHTML = talker.conn === R.conn ? `<b>You</b> are talking` : `<b>${esc(withTag(talker))}</b> is talking`;
-    } else sp.hidden = true;
-
-    q("people").innerHTML = joined ? on.map((p) => { const mon = (p.monitor || []).includes(key);
-      const me = p.conn === R.conn, pick = !me && canTalkNet("direct");
-      return `<span class="chip ${p.talking === key ? "on" : ""} ${mon ? "mon" : ""} ${R.directPick === p.conn ? "picked" : ""}" ${pick ? `data-pick="${esc(p.conn)}" role="button" tabindex="0" title="${mon ? "Monitoring (listen only). " : ""}Click to pick ${esc(p.callsign)} for your direct line"` : mon ? 'title="Monitoring (listen only)"' : ""}>${R.directPick === p.conn ? "📞 " : ""}${esc(withTag(p))}${me ? " (you)" : ""}${mon ? " · listening" : ""}</span>`; }).join("") : "";
-    const mode = q("mode");
-    if (mode) { mode.hidden = !(joined && canTalk); mode.querySelectorAll("[data-mode]").forEach((b) => b.setAttribute("aria-pressed", String((b.dataset.mode === "monitor") === monitoring))); }
-    q("controls").hidden = !joined;
-    el.querySelectorAll("[data-pan]").forEach((b) => b.setAttribute("aria-pressed", String(+b.dataset.pan === S(key).pan)));
-    q("joinrow").hidden = joined || !canListen || !net.joinable;
-    q("monitor").hidden = !canTalk;
-    q("join").textContent = canTalk ? "Join net" : "Listen in";
-    if (monitoring && !canTalk) keybox.innerHTML = '<span class="count">Listen only</span>';
-    const ptt = q("ptt");
-    ptt.hidden = !talkHere;
-    ptt.classList.toggle("tx", R.tx === key);
-    ptt.textContent = R.tx === key ? `Talking on ${net.name}` : `Hold to talk on ${net.name}  ·  ${keyLabel(S(key).key)}`;
-  }
+  // Your channel
+  const ch = myChannel(), c = ch && R.nets[ch];
+  const ppl = ch ? R.roster.filter((p) => p.channel === ch) : [];
+  const talker = ch && ppl.find((p) => p.talking === ch);
+  $("mychan").classList.toggle("live", !!talker);
+  $("mychan").classList.toggle("idle", !ch);
+  $("mc-name").textContent = c ? c.name.toUpperCase() : "NOT IN A CHANNEL";
+  $("mc-count").textContent = c ? `${ppl.length} here` : "";
+  $("mc-desc").innerHTML = c ? `${chanGames(ch).map((g) => `<span class="gtag">${esc(gameName(g))}</span>`).join("")} ${esc(c.desc || "")}`.trim()
+    : "Pick a channel below to join it. Your squad stays in Discord; the radio is the second set of comms.";
+  const waiting = R.capture === "talk";
+  $("mc-key").textContent = waiting ? "PRESS A KEY" : keyLabel(S("talk").key);
+  $("mc-key").classList.toggle("wait", waiting);
+  const sp = $("mc-speaking");
+  if (talker) { sp.hidden = false; sp.innerHTML = talker.conn === R.conn ? "<b>You</b> are talking" : `<b>${esc(withTag(talker))}</b> is talking`; }
+  else sp.hidden = true;
+  $("mc-people").innerHTML = ppl.map((p) => { const self = p.conn === R.conn, pick = !self;
+    return `<span class="chip ${p.talking === ch ? "on" : ""} ${R.directPick === p.conn ? "picked" : ""}" ${pick ? `data-pick="${esc(p.conn)}" role="button" tabindex="0" title="Click to pick ${esc(p.callsign)} for your direct line"` : ""}>${R.directPick === p.conn ? "📞 " : ""}${esc(withTag(p))}${self ? " (you)" : ""}</span>`; }).join("");
+  document.querySelectorAll("#mychan [data-pan]").forEach((b) => b.setAttribute("aria-pressed", String(+b.dataset.pan === S("talk").pan)));
+  $("mc-leave").hidden = !ch;
+  const ptt = $("mc-ptt");
+  ptt.hidden = !ch || !R.micTrack;
+  ptt.classList.toggle("tx", !!R.tx && R.tx === ch);
+  ptt.textContent = c ? (R.tx === ch ? `Talking on ${c.name}` : `Hold to talk on ${c.name}  ·  ${keyLabel(S("talk").key)}`) : "";
+  renderChannels();
 
   const foot = document.querySelector(".foot");
   foot.classList.toggle("tx", !!R.tx);
-  const first = Object.keys(R.nets).find((n) => canTalkHere(n));
-  $("foot-text").textContent = !R.micTrack ? "Listen only" : R.tx === "direct" ? `Talking to ${nameOf(R.txTo)} (direct)` : R.tx ? `Talking on ${(R.nets[R.tx] || { name: R.tx }).name}` :
-    first ? `Hold ${keyLabel(S(first).key)} to talk on ${R.nets[first].name}` : "Join a net to talk";
-  renderSeats();
+  $("foot-text").textContent = !R.micTrack ? "No microphone" : R.tx === "direct" ? `Talking to ${nameOf(R.txTo)} (direct)` : R.tx ? `Talking on ${(R.nets[R.tx] || { name: R.tx }).name}` :
+    c ? `Hold ${keyLabel(S("talk").key)} to talk on ${c.name}` : "Join a channel to talk";
   renderDirect();
   mix();
   pushOverlay();
@@ -981,7 +945,7 @@ function renderDirect() {
         <option value="">${onNet(R.lastCaller) ? `Whoever called last (${esc(nameOf(R.lastCaller))})` : "Nobody picked: replies to whoever calls you"}</option>
         ${others.map((p) => `<option value="${esc(p.conn)}"${R.directPick === p.conn ? " selected" : ""}>${esc(withTag(p))}</option>`).join("")}
       </select></label>
-      <p class="desc">Talk to one person, wherever they are on Dad Net. Pick them here, click their name on a net, or press your Next key to step through people. Others can't hear it on their radio.</p>
+      <p class="desc">Talk to one person, wherever they are on Dad Net. Pick them here, click their name in your channel, or press your Next key to step through people. Others can't hear it on their radio.</p>
       <button class="ptt" id="dl-ptt" ${to ? "" : "disabled"}>${R.tx === "direct" ? `Talking to ${esc(nameOf(R.txTo))}` : to ? `Hold to talk to ${esc(nameOf(to))}  ·  ${esc(keyLabel(S("direct").key))}` : "Pick someone to call"}</button>`
       : `<p class="desc">The direct line opens at Private. You'll still hear anyone who calls you.</p>`}
     <div class="controls dl-controls"><label class="vol">Vol <input type="range" min="0" max="100" value="${S("direct").vol}" id="dl-vol" aria-label="Direct line volume"></label></div>`;
@@ -995,45 +959,42 @@ $("direct").addEventListener("input", (e) => { if (e.target.id === "dl-vol") { S
 $("direct").addEventListener("pointerdown", (e) => { const b = e.target.closest("#dl-ptt"); if (b && !b.disabled) { e.preventDefault(); b.setPointerCapture(e.pointerId); startDirect(); } });
 $("direct").addEventListener("pointerup", (e) => { if (e.target.closest("#dl-ptt") && R.tx === "direct") stopTalk(); });
 $("direct").addEventListener("pointercancel", () => { if (R.tx === "direct") stopTalk(); });
-// Clicking someone's name on a net picks them for the direct line.
-$("nets").addEventListener("click", (e) => { const c = e.target.closest("[data-pick]"); if (c) pickDirect(c.dataset.pick); });
-$("nets").addEventListener("keydown", (e) => { const c = e.target.closest("[data-pick]"); if (c && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); pickDirect(c.dataset.pick); } });
+// Clicking someone's name in your channel picks them for the direct line.
+$("mychan").addEventListener("click", (e) => { const c = e.target.closest("[data-pick]"); if (c) pickDirect(c.dataset.pick); });
+$("mychan").addEventListener("keydown", (e) => { const c = e.target.closest("[data-pick]"); if (c && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); pickDirect(c.dataset.pick); } });
 
-// ---------- the Nets screen (BeardedVeX and S3 - Core) ----------
-const LISTEN_TXT = { member: "Everyone (Recruits too)", private: "Private and up" };
-const TALK_TXT = { private: "Private and up", lead: "Leads: FTL seats, Sergeants and up, Squad Leader, S3", allcall: "Tonight's Squad Leader and S3", s3: "S3 only" };
-const EAR_TXT = { "-1": "Left ear", "0": "Both ears", "1": "Right ear" };
+// ---------- the Channels screen (BeardedVeX and S3 - Core) ----------
+// Rename, reorder, add or remove the standing channels, and close any channel straight away.
 let netEdit = null, netSure = null;
 function netsScreen() {
   const box = $("nets-screen"); if (!box || $("v-nets").hidden || !R.me) return;
-  const keys = Object.keys(R.nets);
+  const keys = Object.keys(R.nets), standing = keys.filter((k) => !R.nets[k].temp), made = keys.filter((k) => R.nets[k].temp);
   const f = netEdit;
-  const opts = (map, v) => Object.entries(map).map(([k, t]) => `<option value="${k}"${String(v) === k ? " selected" : ""}>${esc(t)}</option>`).join("");
+  const gameOpts = (v) => `<option value="">Any game</option>` + (R.games || []).map((g) => `<option value="${esc(g.key)}"${v === g.key ? " selected" : ""}>${esc(g.label)}</option>`).join("");
+  const row = (k, i, list) => { const c = R.nets[k], n = R.roster.filter((p) => p.channel === k).length; return `<div class="nrow" data-k="${esc(k)}">
+      <span class="tag">${esc(c.short)}</span>
+      <div class="grow"><b>${esc(c.name)}</b>${c.game ? ` <span class="gtag">${esc(gameName(c.game))}</span>` : ""}${c.temp ? ` <span class="gtag made">made by ${esc(c.by || "someone")}</span>` : ""}
+        <div class="muted">${n} in it${c.desc ? " · " + esc(c.desc) : ""}</div></div>
+      ${c.temp ? "" : `<button class="ghost small" data-nm="-1" ${i ? "" : "disabled"} aria-label="Move ${esc(c.name)} up">↑</button>
+      <button class="ghost small" data-nm="1" ${i < list.length - 1 ? "" : "disabled"} aria-label="Move ${esc(c.name)} down">↓</button>
+      <button class="ghost small" data-ne>Edit</button>`}
+      <button class="ghost small ${netSure === k ? "sure" : ""}" data-nd>${netSure === k ? "Sure? Tap again" : c.temp ? "Close now" : "Remove"}</button>
+    </div>`; };
   box.innerHTML = `
-    <p class="muted">Changes go live for everyone on Dad Net straight away. Command always stays (FTL seats talk there).</p>
-    <div class="nl">${keys.map((k, i) => { const n = R.nets[k]; return `<div class="nrow" data-k="${esc(k)}">
-      <span class="tag">${esc(n.short)}</span>
-      <div class="grow"><b>${esc(n.name)}</b>${n.oneOff ? ' <span class="tag tonight">TONIGHT ONLY</span>' : ""}${n.joinable ? "" : ' <span class="tag">ALWAYS ON</span>'}
-        <div class="muted">Listen: ${esc(LISTEN_TXT[n.listen])} · Talk: ${esc(TALK_TXT[n.talk])} · ${esc(EAR_TXT[String(n.ear ?? 1)])}</div></div>
-      <button class="ghost small" data-nm="-1" ${i ? "" : "disabled"} aria-label="Move ${esc(n.name)} up">↑</button>
-      <button class="ghost small" data-nm="1" ${i < keys.length - 1 ? "" : "disabled"} aria-label="Move ${esc(n.name)} down">↓</button>
-      <button class="ghost small" data-ne>Edit</button>
-      ${k === "command" ? "" : `<button class="ghost small ${netSure === k ? "sure" : ""}" data-nd>${netSure === k ? "Sure? Tap again" : "Delete"}</button>`}
-    </div>`; }).join("")}</div>
+    <p class="muted">The standing channels are always there. Changes go live for everyone straight away.</p>
+    <div class="label">STANDING CHANNELS</div>
+    <div class="nl">${standing.map((k, i) => row(k, i, standing)).join("")}</div>
+    ${made.length ? `<div class="label">CHANNELS PEOPLE MADE</div><div class="nl">${made.map((k, i) => row(k, i, made)).join("")}</div>` : ""}
     ${f ? `<form class="box nform" id="net-form">
-      <div class="label">${f.key ? `EDIT ${esc((R.nets[f.key] || {}).name || "").toUpperCase()}` : f.oneOff ? "NEW NET FOR TONIGHT" : "NEW NET"}</div>
-      <label>Name <input name="name" maxlength="30" required value="${esc(f.name || "")}" placeholder="Like Armor or Bravo Squad"></label>
-      <label>Short tag (2 to 5) <input name="short" maxlength="5" required value="${esc(f.short || "")}" placeholder="ARM"></label>
+      <div class="label">${f.key ? `EDIT ${esc((R.nets[f.key] || {}).name || "").toUpperCase()}` : "NEW STANDING CHANNEL"}</div>
+      <label>Name <input name="name" maxlength="30" required value="${esc(f.name || "")}" placeholder="Like Leads or Delta"></label>
+      <label>Short tag (1 to 5) <input name="short" maxlength="5" value="${esc(f.short || "")}" placeholder="Left blank: made from the name"></label>
       <label>What it's for <input name="desc" maxlength="140" value="${esc(f.desc || "")}" placeholder="One line people see under the name"></label>
-      <label>Who can listen <select name="listen">${opts(LISTEN_TXT, f.listen || "private")}</select></label>
-      <label>Who can talk <select name="talk">${opts(TALK_TXT, f.talk || "private")}</select></label>
-      <label>Starts in <select name="ear">${opts(EAR_TXT, f.ear ?? 1)}</select></label>
-      <label class="opt"><input type="checkbox" name="joinable" ${f.joinable === false ? "" : "checked"}> People join it (untick: everyone who can listen is always on it)</label>
-      ${f.key ? "" : `<label class="opt"><input type="checkbox" name="oneOff" ${f.oneOff ? "checked" : ""}> Tonight only (it goes away at 6 AM Eastern)</label>`}
+      <label>Game <select name="game">${gameOpts(f.game || "")}</select></label>
       <p class="muted" id="net-err" role="alert"></p>
       <div class="update-line"><button class="join" type="submit">Save</button><button class="ghost small" type="button" id="net-cancel">Cancel</button></div>
-    </form>` : `<div class="update-line"><button class="join" id="net-add">Add a net</button><button class="join" id="net-tonight">Add a net for tonight</button>
-      <button class="ghost small ${netSure === "__reset" ? "sure" : ""}" id="net-reset">${netSure === "__reset" ? "Sure? Tap again" : "Put back the starting nets"}</button></div>`}`;
+    </form>` : `<div class="update-line"><button class="join" id="net-add">Add a standing channel</button>
+      <button class="ghost small ${netSure === "__reset" ? "sure" : ""}" id="net-reset">${netSure === "__reset" ? "Sure? Tap again" : "Put back the standard channels"}</button></div>`}`;
 }
 async function netsAsk(msg) {
   try { const r = await ask(msg); if (r.t === "error") { flash(r.reason); const e = $("net-err"); if (e) e.textContent = r.reason; return false; } return true; }
@@ -1041,66 +1002,27 @@ async function netsAsk(msg) {
 }
 $("nets-screen").addEventListener("click", async (e) => {
   const row = e.target.closest(".nrow"), k = row && row.dataset.k;
-  if (e.target.closest("[data-nm]")) { netSure = null; await netsAsk({ t: "nets:move", key: k, dir: +e.target.closest("[data-nm]").dataset.nm }); return; }
+  if (e.target.closest("[data-nm]")) { netSure = null; await netsAsk({ t: "chan:move", key: k, dir: +e.target.closest("[data-nm]").dataset.nm }); return; }
   if (e.target.closest("[data-ne]")) { netSure = null; netEdit = { key: k, ...R.nets[k] }; netsScreen(); return; }
   if (e.target.closest("[data-nd]")) {
     if (netSure !== k) { netSure = k; netsScreen(); return; }
-    netSure = null; await netsAsk({ t: "nets:delete", key: k }); netsScreen(); return;
+    netSure = null; await netsAsk({ t: "chan:close", key: k }); netsScreen(); return;
   }
-  if (e.target.id === "net-add" || e.target.id === "net-tonight") { netSure = null; netEdit = { oneOff: e.target.id === "net-tonight", joinable: true, ear: 1 }; netsScreen(); $("net-form")?.querySelector("input")?.focus(); return; }
+  if (e.target.id === "net-add") { netSure = null; netEdit = {}; netsScreen(); $("net-form")?.querySelector("input")?.focus(); return; }
   if (e.target.id === "net-cancel") { netEdit = null; netsScreen(); return; }
   if (e.target.id === "net-reset") {
     if (netSure !== "__reset") { netSure = "__reset"; netsScreen(); return; }
-    netSure = null; await netsAsk({ t: "nets:reset" }); netsScreen();
+    netSure = null; await netsAsk({ t: "chan:reset" }); netsScreen();
   }
 });
 $("nets-screen").addEventListener("submit", async (e) => {
   e.preventDefault();
   const fd = new FormData(e.target);
-  const net = { key: netEdit && netEdit.key, name: fd.get("name"), short: fd.get("short"), desc: fd.get("desc"), listen: fd.get("listen"), talk: fd.get("talk"),
-    ear: +fd.get("ear"), joinable: fd.get("joinable") === "on" };
-  if (await netsAsk({ t: "nets:save", net, oneOff: fd.get("oneOff") === "on" })) { netEdit = null; netsScreen(); }
+  const ch = { key: netEdit && netEdit.key, name: fd.get("name"), short: fd.get("short"), desc: fd.get("desc"), game: fd.get("game") };
+  if (await netsAsk({ t: "chan:save", ch })) { netEdit = null; netsScreen(); }
 });
 $("nets-open").onclick = () => { netEdit = null; netSure = null; show("v-nets"); netsScreen(); };
 $("nets-back").onclick = () => { netEdit = null; show(R.off ? "v-off" : "v-net"); };
-
-// ---------- fireteams and FTL seats ----------
-// One FTL seat per Discord "Fireteam" channel. Anyone Private+ in that channel can take it;
-// tonight's Squad Leader and S3 can assign, change or clear seats. The seat holder talks on Command.
-function renderSeats() {
-  const box = $("fireteams"), seats = R.seats || [];
-  const sl = R.roster.find((p) => p.squadLeader);
-  if (!seats.length && !sl) { box.hidden = true; box.innerHTML = ""; return; }
-  // Don't rebuild under someone's open Assign dropdown.
-  if (box.contains(document.activeElement) && document.activeElement.tagName === "SELECT") return;
-  box.hidden = false;
-  const me = myEntry(), myCh = me && me.voice && me.voice.id;
-  const boss = R.me.staff || R.me.squadLeader, priv = R.me.level === "private";
-  box.innerHTML = `<div class="label pad nets-head"><span>FIRETEAMS</span><span class="klbl">${sl ? "Squad Leader: " + esc(sl.callsign) : "No Squad Leader on net"}</span></div>` +
-    seats.map((st) => {
-      const here = myCh === st.ch, mine = !!st.holder && st.holder.id === R.me.id;
-      const inCh = R.roster.filter((p) => p.voice && p.voice.id === st.ch && p.level === "private");
-      const talking = st.holder && R.roster.find((p) => p.id === st.holder.id && p.talking === "command");
-      let act = "";
-      if (mine) act = `<button class="ghost small" data-seat="release" data-ch="${esc(st.ch)}">Give up</button>`;
-      else if (!st.holder && here && priv) act = `<button class="join" data-seat="claim" data-ch="${esc(st.ch)}">Take FTL</button>`;
-      const pick = boss ? `<select class="ftpick" data-ch="${esc(st.ch)}" aria-label="Assign the ${esc(st.tag)} FTL seat"><option value="">${st.holder ? "Change…" : "Assign…"}</option>` +
-        inCh.filter((p) => !st.holder || p.id !== st.holder.id).map((p) => `<option value="${esc(p.conn)}">${esc(p.callsign)}</option>`).join("") +
-        (st.holder ? '<option value="__clear">Clear seat</option>' : "") + "</select>" : "";
-      const holder = st.holder ? `<b>${mine ? "You" : esc(st.holder.callsign)}</b>${st.holder.away ? ' <span class="muted">(away)</span>' : ""}` : '<span class="muted">open</span>';
-      return `<div class="ft${mine ? " mine" : ""}${here ? " here" : ""}${talking ? " live" : ""}"><span class="fttag">${esc(st.tag)}</span>` +
-        `<div class="grow"><div class="ftname">${esc(st.name)} · ${st.count} on Dad Net${here ? " · you're here" : ""}</div><div class="ftl">FTL: ${holder}</div></div>${act}${pick}</div>`;
-    }).join("") + (seats.length ? "" : '<p class="muted ftnone">Nobody is in a team channel in Discord yet.</p>');
-}
-async function seatCmd(op, ch, conn) {
-  try { const r = await ask({ t: "seat", op, ch, conn }); if (r.t === "error") flash(r.reason); } catch (e) { flash(e.message); }
-}
-$("fireteams").addEventListener("click", (e) => { const b = e.target.closest("[data-seat]"); if (b) seatCmd(b.dataset.seat, b.dataset.ch); });
-$("fireteams").addEventListener("change", (e) => {
-  const sel = e.target.closest(".ftpick"); if (!sel || !sel.value) return;
-  const v = sel.value; sel.blur();
-  if (v === "__clear") seatCmd("clear", sel.dataset.ch); else seatCmd("assign", sel.dataset.ch, v);
-});
 
 // ---------- going off net (the app and the Battle Board stay open) ----------
 function goOff() {
@@ -1110,7 +1032,7 @@ function goOff() {
   for (const w of R.waiting.values()) w.fail(new Error("Off net."));
   R.waiting.clear();
   teardown();
-  R.roster = []; R.seats = [];
+  R.roster = [];
   show("v-off");
   if (DESK) DESK.overlay({ on: false, status: "Off net", nets: [] });
   feedBoard();
@@ -1140,12 +1062,12 @@ function feedBoard() {
   if (!boardChan) return;
   const st = R.off || !R.me ? { off: R.off, signedIn: !!R.me, callsign: R.me && R.me.callsign } : {
     off: false, signedIn: true, status: $("status-text").textContent,
-    me: { id: R.me.id, callsign: R.me.callsign, rank: R.me.rank, staff: R.me.staff, squadLeader: R.me.squadLeader, level: R.me.level },
-    tonight: R.me.tonight, conn: R.conn, tx: R.tx,
-    nets: Object.fromEntries(Object.entries(R.nets).map(([k, n]) => [k, { name: n.name, short: n.short, key: canTalkNet(k) ? (S(k).key ? keyLabel(S(k).key) : "no key") : null }])),
-    roster: R.roster.map((p) => ({ id: p.id, conn: p.conn, callsign: p.callsign, rank: p.rank, squadLeader: p.squadLeader, staff: p.staff,
-      voice: p.voice, ftl: p.ftl, nets: p.nets, monitor: p.monitor, talking: p.talking })),
-    seats: R.seats,
+    me: { id: R.me.id, callsign: R.me.callsign, rank: R.me.rank, staff: R.me.staff },
+    tonight: R.me.tonight, ops: R.me.ops || [], conn: R.conn, tx: R.tx, channel: myChannel(),
+    talkKey: S("talk").key ? keyLabel(S("talk").key) : "no key",
+    channels: Object.fromEntries(Object.entries(R.nets).map(([k, c]) => [k, { name: c.name, short: c.short, temp: !!c.temp, games: chanGames(k).map(gameName) }])),
+    roster: R.roster.map((p) => ({ id: p.id, conn: p.conn, callsign: p.callsign, rank: p.rank, staff: p.staff, lead: p.lead,
+      game: p.game ? gameName(p.game) : null, voice: p.voice, channel: p.channel, talking: p.talking })),
     direct: { can: canTalkNet("direct"), pick: R.directPick, to: directTarget(), incoming: [...R.incoming.values()], tx: R.tx === "direct" ? R.txTo : null, key: keyLabel(S("direct").key) },
   };
   try { boardChan.postMessage({ t: "state", state: st }); } catch {}
