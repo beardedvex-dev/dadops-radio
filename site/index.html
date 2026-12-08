@@ -63,6 +63,12 @@
   details p,details ul{color:var(--soft);margin:10px 0 0}
   footer{border-top:1px solid var(--line);padding:28px 0 40px;color:var(--muted);font-size:14px}
   footer .wrap{display:flex;gap:16px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+  footer .studio-credit{padding-bottom:18px;margin-bottom:18px;border-bottom:1px dashed var(--line)}
+  footer .studio-link{display:flex;align-items:center;gap:10px;text-decoration:none;color:var(--muted)}
+  footer .studio-link img{width:28px;height:28px;flex:none}
+  footer .studio-link b{color:var(--cream);font-weight:600}
+  footer .studio-link:hover b,footer .studio-go:hover{color:var(--tan)}
+  footer .studio-go{font:12px/1.4 "IBM Plex Mono",monospace;letter-spacing:.04em;text-transform:uppercase;color:var(--olive-light);text-decoration:none}
   @media (max-width:900px){.hero,.two{grid-template-columns:minmax(0,1fr)}.grid3{grid-template-columns:minmax(0,1fr)}header.top nav{display:none}}
 </style>
 </head>
@@ -173,6 +179,10 @@
 </main>
 
 <footer>
+  <div class="wrap studio-credit">
+    <a class="studio-link" href="https://dadopsstudios.com" target="_blank" rel="noopener"><img src="/img/dadops-mark.svg" alt="" width="28" height="28"><span>Our crew makes games too. <b>Dad Ops Studios</b> is building Rutline and Outskirts.</span></a>
+    <a class="studio-go" href="https://dadopsstudios.com" target="_blank" rel="noopener">dadopsstudios.com &rarr;</a>
+  </div>
   <div class="wrap">
     <span>Dad Net · <span style="font-family:Yellowtail,cursive;font-size:20px;color:var(--tan)">Limited Availability</span></span>
     <span>Tactical when it counts. Cold ones the rest of the time. · <a href="https://dadops.gg">dadops.gg</a></span>
