@@ -1,0 +1,4 @@
+# Files Cloudflare should not serve as part of the page
+wrangler.jsonc
+vercel.json
+.assetsignore

@@ -1,0 +1,16 @@
+// Cloudflare settings for the radio's home page (radio.dadops.gg).
+// The plain page in this folder, served as static files by a Worker named
+// dadops-radio-home. Cloudflare rebuilds it when site/ changes on GitHub
+// (HOME-PAGE.md). It has no code of its own and is separate from the radio
+// Worker (../wrangler.jsonc).
+{
+  "name": "dadops-radio-home",
+  "compatibility_date": "2025-09-01",
+  "assets": {
+    "directory": ".",
+    // /kit-open etc. without .html, like Vercel's cleanUrls
+    "html_handling": "auto-trailing-slash"
+  },
+  "workers_dev": true,
+  "observability": { "enabled": true, "head_sampling_rate": 0.1 }
+}

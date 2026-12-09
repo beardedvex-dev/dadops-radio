@@ -2,7 +2,8 @@
 
 The page lives in the `site/` folder of this repo: `index.html` plus a few
 images. It's its own small Vercel project, so it never touches the dadops.gg
-website. The **Download for Windows** button always points at the newest
+website. Since Dec 2026 it is moving to Cloudflare (to cut hosting costs): see
+**Cloudflare** at the end. The **Download for Windows** button always points at the newest
 installer on GitHub Releases by itself, so new versions need no page change.
 
 ## Put it live (about 10 minutes, once)
@@ -37,3 +38,19 @@ only adds the `radio` subdomain.
 ## After that
 Every push to the radio repo also updates this page (Vercel watches the repo
 like Cloudflare does). Editing the page = editing `site/index.html`.
+
+## Cloudflare (Dec 2026, replacing the Vercel project)
+
+The same `site/` folder is also a Cloudflare Worker called `dadops-radio-home`
+with no code, just the files (`site/wrangler.jsonc`). Cloudflare's Git
+integration rebuilds it whenever `site/` changes, the same way it rebuilds the
+radio Worker. `site/_headers` carries the two security headers that
+`site/vercel.json` sets on Vercel; `site/.assetsignore` keeps the settings
+files from being served.
+
+Test address: https://dadops-radio-home.beardedvex.workers.dev
+
+Switching radio.dadops.gg over needs dadops.gg's DNS on Cloudflare (a Worker can
+only take a domain whose DNS Cloudflare runs). Until then radio.dadops.gg stays
+on Vercel and both serve the same page. Once it's switched, the Vercel project
+`dadops-radio-home` can be deleted.
