@@ -3,7 +3,7 @@
 DAD Ops' own radio (it used to be called DAD Ops Radio; the repo keeps its old name).
 
 A second set of comms next to Discord, for **any game the crew plays**
-(WARDOGS, Gray Zone, studio playtests, whatever's next). Squads keep talking
+(WARDOGS, Gray Zone, whatever's next). Squads keep talking
 in their Discord channels as normal. Dad Net has its own channels that members
 join and talk on with push-to-talk, usually each squad's lead, so the leads can
 reach each other without anyone swapping Discord channels.
